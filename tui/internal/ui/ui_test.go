@@ -612,3 +612,64 @@ func TestCtrlCAsksWhenTheRunWasStartedHere(t *testing.T) {
 		t.Error("nothing to ask once the run has ended")
 	}
 }
+
+func TestTimeLeavesOutTheQueue(t *testing.T) {
+	const sec = 1000
+	m := replayModel(t)
+	m.st.Run.End, m.st.Run.Status, m.st.Updated = 0, "running", 0
+	m.now = time.UnixMilli(100 * sec)
+	queued := &state.Task{Status: "queued", Start: 10 * sec}
+	running := &state.Task{Status: "running", Start: 10 * sec, Running: 70 * sec}
+	done := &state.Task{Status: "succeeded", Start: 10 * sec, Running: 70 * sec, End: 90 * sec}
+	// a poll noticed the start 3 s late
+	late := &state.Task{Status: "succeeded", Start: 10 * sec, Running: 83 * sec, End: 90 * sec,
+		Usage: &state.Usage{WallSecs: 10}}
+	unrecorded := &state.Task{Status: "succeeded", Start: 10 * sec, End: 90 * sec}
+	cancelled := &state.Task{Status: "cancelled", Start: 10 * sec}
+	cached := &state.Task{Status: "cached", Start: 10 * sec, End: 10 * sec}
+	for _, c := range []struct {
+		name  string
+		t     *state.Task
+		time  string
+		began int64
+	}{
+		{"queued", queued, "", 0},
+		{"running", running, dur(30 * sec), 70 * sec},
+		{"done", done, dur(20 * sec), 70 * sec},
+		{"noticed late", late, dur(10 * sec), 80 * sec},
+		{"start not recorded", unrecorded, dur(80 * sec), 10 * sec},
+		{"cancelled in the queue", cancelled, "", 0},
+		{"cached", cached, "", 0},
+	} {
+		if got, _, _ := m.metrics(c.t); got != c.time {
+			t.Errorf("%s: time %q, want %q", c.name, got, c.time)
+		}
+		if got := c.t.Began(); got != c.began {
+			t.Errorf("%s: began %d, want %d", c.name, got, c.began)
+		}
+	}
+	span := func(ts ...*state.Task) string {
+		_, s, _, _ := m.groupMetrics(&state.TaskGroup{Tasks: ts, Count: map[string]int{}})
+		return s
+	}
+	for _, c := range [][2]string{
+		{span(queued, queued), ""},
+		{span(queued, running), dur(30 * sec)},
+		{span(done, cached), dur(20 * sec)},
+		{span(cached, queued), ""},
+	} {
+		if c[0] != c[1] {
+			t.Errorf("group time %q, want %q", c[0], c[1])
+		}
+	}
+	text := func(t *state.Task) string {
+		ls, _ := m.overview(t, 100)
+		return strings.Join(ls, "\n")
+	}
+	if got := text(queued); !strings.Contains(got, "waiting "+dur(90*sec)) {
+		t.Errorf("a queued task's wait is missing:\n%s", got)
+	}
+	if got := text(done); !strings.Contains(got, "waited "+dur(60*sec)+" to start") {
+		t.Errorf("a finished task's wait is missing:\n%s", got)
+	}
+}

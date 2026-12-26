@@ -203,6 +203,11 @@ func (m Model) overview(t *state.Task, width int) (out []string, links map[int]s
 	case t.Reason != "":
 		st += " · " + t.Reason
 	}
+	if t.Waiting() {
+		if w := m.elapsed(t.Start, t.End); w != "" {
+			st += " · waiting " + w
+		}
+	}
 	row("status", st)
 	tm, cpu, mem := m.metrics(t)
 	var use []string
@@ -210,6 +215,9 @@ func (m Model) overview(t *state.Task, width int) (out []string, links map[int]s
 		if p[1] != "" {
 			use = append(use, p[0]+" "+p[1])
 		}
+	}
+	if w := t.Began() - t.Start; w >= 1000 { // less is just start-up
+		use = append(use, "waited "+dur(w)+" to start")
 	}
 	if len(use) > 0 {
 		row("usage", strings.Join(use, " · "))
