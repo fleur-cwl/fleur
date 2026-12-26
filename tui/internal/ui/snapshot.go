@@ -3,6 +3,8 @@ package ui
 import (
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/fleur-cwl/fleur/tui/internal/fleur"
 	"github.com/fleur-cwl/fleur/tui/internal/state"
 )
@@ -19,6 +21,7 @@ type SnapshotOptions struct {
 	Query         string    // search
 	Tab           string    // detail pane tab ("" = by the task's status)
 	ConfirmCancel bool      // show the cancel prompt
+	View          string    // open this file of the selected task (by name; "?" = the list)
 	Light         bool      // the theme for a light background
 }
 
@@ -59,6 +62,19 @@ func Snapshot(run fleur.Run, st *state.State, o SnapshotOptions) string {
 	if cmd := m.loadDetail(); cmd != nil {
 		if msg, ok := cmd().(fileMsg); ok {
 			m.text, m.missing, m.textFor = msg.text, msg.missing, msg.key
+		}
+	}
+	if t := m.selected(); t != nil && o.View != "" {
+		var cmd tea.Cmd
+		m, cmd = m.viewFiles(t)
+		next, _ := m.update(cmd())
+		m = next.(Model)
+		for _, f := range m.view.files {
+			if f.name == o.View {
+				next, _ := m.update(m.view.open(f.path)())
+				m = next.(Model)
+				break
+			}
 		}
 	}
 	if o.ConfirmCancel {

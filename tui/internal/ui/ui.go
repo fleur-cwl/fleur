@@ -47,8 +47,10 @@ type Model struct {
 	rerunning     bool   // a rerun is starting
 	picking       bool   // the run picker is shown (o)
 	runs          []fleur.Run
-	runDepth      []int // the picker's indentation per run (reruns under their run)
-	pick          int   // the picker's selection
+	runDepth      []int    // the picker's indentation per run (reruns under their run)
+	pick          int      // the picker's selection
+	view          *viewer  // a task's files, or one of them (v); nil = not shown
+	textFiles     []string // the files that the lines of `text` name (the files tab)
 	disconnected  bool
 	status        string // a transient message for the footer
 	now           time.Time
@@ -359,6 +361,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.picking {
 			return m.pickerKey(key)
 		}
+		if m.view != nil {
+			return m.viewerKey(key)
+		}
 		if m.searching {
 			switch key {
 			case "enter":
@@ -439,6 +444,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.status = "cancel this run? (y/n)"
 			}
 			return m, nil
+		case "v":
+			if t := m.selected(); t != nil {
+				return m.viewFiles(t)
+			}
 		case "o":
 			m.picking, m.status = true, ""
 			return m, m.loadRuns()
@@ -461,8 +470,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if mm := msg.Mouse(); mm.Button == tea.MouseLeft && m.picking {
 			return m.pickerClick(mm.Y)
 		}
+		if mm := msg.Mouse(); mm.Button == tea.MouseLeft && m.view != nil {
+			return m.viewerClick(mm.Y)
+		}
 		if mm := msg.Mouse(); mm.Button == tea.MouseLeft && m.confirm == "" {
-			m.click(mm.X, mm.Y)
+			if cmd := m.click(mm.X, mm.Y); cmd != nil {
+				return m, cmd
+			}
 			return m, m.loadDetail()
 		}
 	case tea.MouseWheelMsg:
@@ -471,6 +485,19 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.pick = min(m.pick+1, max(0, len(m.runs)-1))
 			} else if msg.Mouse().Button == tea.MouseWheelUp {
 				m.pick = max(m.pick-1, 0)
+			}
+			return m, nil
+		}
+		if m.view != nil {
+			switch msg.Mouse().Button {
+			case tea.MouseWheelDown:
+				return m.viewerWheel(1, 0), nil
+			case tea.MouseWheelUp:
+				return m.viewerWheel(-1, 0), nil
+			case tea.MouseWheelRight:
+				return m.viewerWheel(0, 1), nil
+			case tea.MouseWheelLeft:
+				return m.viewerWheel(0, -1), nil
 			}
 			return m, nil
 		}
@@ -532,7 +559,19 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 	case fileMsg:
-		m.text, m.missing, m.textFor = msg.text, msg.missing, msg.key
+		m.text, m.missing, m.textFor, m.textFiles = msg.text, msg.missing, msg.key, msg.files
+	case filesMsg:
+		if m.view != nil && m.view.workdir == msg.workdir {
+			v := *m.view
+			v.files, v.listed = msg.files, true
+			m.view = &v
+		}
+	case docMsg:
+		if m.view != nil && m.view.path == msg.path {
+			v := *m.view
+			v.doc = msg.doc
+			m.view = &v
+		}
 	case statusMsg:
 		m.status = string(msg)
 	}
@@ -1217,8 +1256,9 @@ func (m Model) columnHeader(c cols) (string, []hit) {
 
 // click handles a left click at screen cell (x, y): steps (show their
 // tasks), toolbar controls and buttons, task rows (select; a group header
-// also folds/unfolds). A click outside the search box ends typing in it.
-func (m *Model) click(x, y int) {
+// also folds/unfolds), files (open). A click outside the search box ends
+// typing in it.
+func (m *Model) click(x, y int) tea.Cmd {
 	l := m.layout()
 	m.searching = false
 	m.free = false
@@ -1243,14 +1283,14 @@ func (m *Model) click(x, y int) {
 		for _, h := range hits {
 			if col >= h.x0 && col < h.x1 {
 				h.act(m)
-				return
+				return nil
 			}
 		}
 		rows := m.rows()
 		start, end := m.window(rows, l.taskRows)
 		i := line - tasksChrome
 		if i < 0 || i >= end-start {
-			return
+			return nil
 		}
 		m.selectRow(rows, start+i)
 		if r := rows[start+i]; r.t == nil { // a group header: fold or unfold
@@ -1263,18 +1303,22 @@ func (m *Model) click(x, y int) {
 			for _, h := range hits {
 				if col-1 >= h.x0 && col-1 < h.x1 {
 					h.act(m)
-					return
+					return nil
 				}
 			}
-			return
+			return nil
 		}
 		if t != nil {
 			_, start, _, links := m.detailView(t, l.inner, l.detailRows)
-			if wd, ok := links[start+y-l.detailTop-1]; ok {
-				m.jumpTo(wd)
+			switch to := links[start+y-l.detailTop-1]; {
+			case to.task != "":
+				m.jumpTo(to.task)
+			case to.file != "":
+				return m.openFile(t, to.file)
 			}
 		}
 	}
+	return nil
 }
 
 // wheel scrolls the pane under the pointer by `d` lines.
@@ -1410,7 +1454,9 @@ func (m Model) View() tea.View {
 	steps := pane(m.steps(inner, l.stepRows), w, l.stepRows)
 	tasks := pane(m.tasks(inner, l.taskRows), w, 1+l.taskRows)
 	detail := pane(m.detailPane(inner, l.detailRows), w, l.detailRows)
-	help := "↑/↓ select · enter fold · / search · f show · t group · 1-6 tab"
+	// what has a button on screen (t group, 1-6 tab) is left out: the rest
+	// just fits in 100 columns
+	help := "↑/↓ select · enter fold · / search · f show · v files"
 	if (m.client != nil && !m.disconnected || m.modeLabel == "live") && m.st.Run.Status == "running" {
 		help += " · c cancel run"
 	}
@@ -1422,6 +1468,9 @@ func (m Model) View() tea.View {
 	if m.picking {
 		footer = dim.Render("↑/↓ select · enter or click open · esc back · q quit")
 	}
+	if m.view != nil {
+		footer = dim.Render(m.viewerHelp())
+	}
 	if m.searching {
 		footer = dim.Render("typing a search · enter or click elsewhere to keep it · esc to clear it")
 	}
@@ -1431,6 +1480,9 @@ func (m Model) View() tea.View {
 	body := []string{header, steps, tasks, detail}
 	if m.picking {
 		body = []string{header, pane(m.pickerView(inner), w, 1+m.pickerRows())}
+	}
+	if m.view != nil {
+		body = []string{header, pane(m.viewerView(inner), w, m.viewRows())}
 	}
 	v := tea.NewView(lipgloss.JoinVertical(lipgloss.Left, append(body, truncANSI(footer, w))...))
 	v.AltScreen = true

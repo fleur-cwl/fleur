@@ -582,7 +582,8 @@ indented under the run they resumed; status/counts from each run's last
 `workflow-start`'s `:steps`. Colours live in `internal/ui/theme.go` (dark and
 light palettes, picked from the terminal's background; reverse-video
 selection below 256 colours), as do the panes' titled borders (`pane`) and
-progress bars (`bar`). `rowPadding` varies the blank next to the borders by
+progress bars (`bar`). `v` or a click opens a file of the task full-screen (`viewer.go`, read from
+disk; `table.go` lays out delimited text). `rowPadding` varies the blank next to the borders by
 row so Bubble Tea never uses scroll regions, which Windows Terminal botches.
 Estimates are `internal/state/eta.go`, the same
 calculation as `fleur.log/step-etas`: change both together. `cd tui && go test
