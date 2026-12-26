@@ -14,7 +14,7 @@ pipelines on your laptop or a SLURM cluster.
 - **Use the cluster.** One config profile adds SLURM, Apptainer, per-step
   resources and retries, without changing the workflow.
 - **Stay portable.** Fleur passes all 378 tests of the CWL v1.2 conformance
-  suite.
+  suite ([report](https://fleur-cwl.github.io/fleur/conformance/)).
 
 ![The Fleur terminal view of a running pipeline](docs/assets/tui-dark.png)
 

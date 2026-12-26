@@ -530,6 +530,9 @@ Pages). `ROADMAP.md`, `cwl-v1.2/` and `dev-setup/` are excluded. Update the
 pages with the behaviour they describe: a new CLI option goes in
 `docs/cli.md`. The screenshots `docs/assets/tui-{dark,light}.png` come from
 `tui/cmd/snapshot`. Links to files outside `docs/` must be full GitHub URLs.
+The site's `/conformance/` page is the report of the latest Conformance run that
+passed on `main` (`scripts/site-conformance.sh`, run when `docs.yml` publishes;
+a passing run triggers it). It isn't in `docs/`, so link to its full URL.
 
 ### Releases
 The version lives in `resources/fleur/version.txt` (read by `fleur.main`,

@@ -2,7 +2,8 @@
 
 Fleur implements [CWL v1.2](https://www.commonwl.org/v1.2/), and runs v1.0 and
 v1.1 documents too. It passes all 378 tests of the official v1.2 conformance
-suite.
+suite: see the [latest report](https://fleur-cwl.github.io/fleur/conformance/),
+which lists every test.
 
 ## What's supported
 
