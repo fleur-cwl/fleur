@@ -124,6 +124,29 @@ func (s *State) Eta(now int64) (ms int64, least, ok bool) {
 	return ms, least, len(etas) > 0
 }
 
+// Began is when the task began to run (epoch ms), after any wait in the queue;
+// 0 if it hasn't, or was cached. A SLURM job's start is noticed only at the
+// next poll, or never for a short one, so the measured time is used when it
+// says earlier. (The same as fleur.report/run-start.)
+func (t *Task) Began() int64 {
+	began := t.Running
+	switch {
+	case t.Status == "cached":
+		return 0
+	case began == 0 && (t.End > 0 || t.Status == "running"):
+		began = t.Start // not recorded (an older run)
+	case began == 0:
+		return 0
+	}
+	if t.Usage != nil && t.Usage.WallSecs > 0 && t.End > 0 {
+		began = min(began, t.End-int64(t.Usage.WallSecs*1000))
+	}
+	return max(t.Start, began)
+}
+
+// Waiting: submitted, but not running yet.
+func (t *Task) Waiting() bool { return t.Status == "submitted" || t.Status == "queued" }
+
 func (t *Task) runStart() int64 {
 	if t.Running > 0 {
 		return t.Running

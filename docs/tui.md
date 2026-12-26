@@ -90,9 +90,11 @@ opening the terminal view.
 
 ## Reading the numbers
 
-- **Time** is how long a finished task ran. For an unfinished one it counts
-  from when the task was submitted, so on a busy cluster it includes the wait
-  in the queue.
+- **Time**, in the task list, is how long a task has been running, without its
+  wait in the queue. It's blank while a task waits; the overview says how long
+  it has waited. For a group it counts from when its first task began to run.
+  In the steps pane, time is counted from the start of the step, waits
+  included.
 - **CPU** is an average: `100%` means one core kept busy.
 - **Memory** is the most the task used. CPU and memory appear when a task ends,
   and aren't measured under Docker.

@@ -1122,7 +1122,8 @@ func (c cols) cells(tag, status, exit, time, cpu, mem string) string {
 		" " + padL(cpu, cpuW) + " " + padL(mem, memW)
 }
 
-// metrics: a task's time (measured, else elapsed), CPU use (% of one core,
+// metrics: a task's running time (measured, else since it left the queue;
+// none while it waits), CPU use (% of one core,
 // from GNU time: user+sys over wall) and peak memory.
 func (m Model) metrics(t *state.Task) (time, cpu, mem string) {
 	if u := t.Usage; u != nil {
@@ -1133,7 +1134,7 @@ func (m Model) metrics(t *state.Task) (time, cpu, mem string) {
 		mem = memStr(u.MaxRSSKiB)
 		return
 	}
-	return m.elapsed(t.Start, t.End), "", ""
+	return m.elapsed(t.Began(), t.End), "", ""
 }
 
 func memStr(kib int64) string {
@@ -1147,8 +1148,8 @@ func memStr(kib int64) string {
 	}
 }
 
-// groupMetrics are a group's columns: tasks ended/total, the time from its
-// first start to its last end (or now), mean CPU and the highest peak memory.
+// groupMetrics are a group's columns: tasks ended/total, the time from when
+// its first task began to run to its last end (or now), mean CPU and the highest peak memory.
 func (m Model) groupMetrics(g *state.TaskGroup) (prog, span, cpu, mem string) {
 	ended := len(g.Tasks) - g.Count["running"] - g.Count["submitted"] - g.Count["queued"]
 	prog = fmt.Sprintf("%d/%d", ended, len(g.Tasks))
@@ -1158,8 +1159,8 @@ func (m Model) groupMetrics(g *state.TaskGroup) (prog, span, cpu, mem string) {
 	var cpuN int
 	var rss int64
 	for _, t := range g.Tasks {
-		if t.Start > 0 && (start == 0 || t.Start < start) {
-			start = t.Start
+		if b := t.Began(); b > 0 && (start == 0 || b < start) {
+			start = b
 		}
 		if t.End == 0 && t.Start > 0 {
 			active = true
