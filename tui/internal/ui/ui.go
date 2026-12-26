@@ -448,6 +448,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if t := m.selected(); t != nil {
 				return m.viewFiles(t)
 			}
+		case "s":
+			if t := m.selected(); t != nil {
+				return m.viewSource(t)
+			}
 		case "o":
 			m.picking, m.status = true, ""
 			return m, m.loadRuns()
@@ -471,7 +475,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.pickerClick(mm.Y)
 		}
 		if mm := msg.Mouse(); mm.Button == tea.MouseLeft && m.view != nil {
-			return m.viewerClick(mm.Y)
+			return m.viewerClick(mm.X, mm.Y)
 		}
 		if mm := msg.Mouse(); mm.Button == tea.MouseLeft && m.confirm == "" {
 			if cmd := m.click(mm.X, mm.Y); cmd != nil {
@@ -566,10 +570,17 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			v.files, v.listed = msg.files, true
 			m.view = &v
 		}
+	case sourceMsg:
+		if m.view != nil && m.view.src != nil && m.view.workdir == msg.workdir {
+			v := *m.view
+			m.view = &v
+			return m, v.setSource(msg)
+		}
 	case docMsg:
 		if m.view != nil && m.view.path == msg.path {
 			v := *m.view
 			v.doc = msg.doc
+			v.showLines(m.viewRows())
 			m.view = &v
 		}
 	case statusMsg:
@@ -1454,9 +1465,9 @@ func (m Model) View() tea.View {
 	steps := pane(m.steps(inner, l.stepRows), w, l.stepRows)
 	tasks := pane(m.tasks(inner, l.taskRows), w, 1+l.taskRows)
 	detail := pane(m.detailPane(inner, l.detailRows), w, l.detailRows)
-	// what has a button on screen (t group, 1-6 tab) is left out: the rest
+	// what has a button on screen (f show, t group, 1-6 tab) is left out: the rest
 	// just fits in 100 columns
-	help := "↑/↓ select · enter fold · / search · f show · v files"
+	help := "↑/↓ select · enter fold · / search · v files · s source"
 	if (m.client != nil && !m.disconnected || m.modeLabel == "live") && m.st.Run.Status == "running" {
 		help += " · c cancel run"
 	}

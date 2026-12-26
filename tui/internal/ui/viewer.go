@@ -27,6 +27,7 @@ type viewer struct {
 	text    bool // show the text even if there is a table
 	top     int  // rows scrolled
 	left    int  // columns scrolled (cells of text, without a table)
+	src     *cwlSource
 }
 
 type viewFile struct {
@@ -123,6 +124,7 @@ func (v *viewer) scrollBy(down, right, rows, width int) {
 		v.left = max(0, min(v.left+right, t.maxLeft(width)))
 		return
 	}
+	width -= v.gutter()
 	wide := 0
 	for _, l := range v.doc.lines[min(v.top, len(v.doc.lines)):min(len(v.doc.lines), v.top+rows)] {
 		wide = max(wide, cellWidth(l))
@@ -148,6 +150,13 @@ func (m Model) viewerKey(key string) (Model, tea.Cmd) {
 	rows, width := m.viewRows(), m.layout().inner
 	if key == "q" {
 		return m, tea.Quit
+	}
+	if v.src != nil && (key == "s" || key == "tab") {
+		if len(v.src.places) < 2 {
+			m.view = nil // nothing to switch to
+			return m, nil
+		}
+		return m, v.showPlace(1 - v.src.cur)
 	}
 	if v.path == "" {
 		switch key {
@@ -216,12 +225,20 @@ func (m Model) viewerWheel(down, right int) Model {
 }
 
 // viewerClick opens the file clicked in the list, at line y.
-func (m Model) viewerClick(y int) (Model, tea.Cmd) {
-	if m.view.path != "" {
-		return m, nil
-	}
+func (m Model) viewerClick(x, y int) (Model, tea.Cmd) {
 	v := *m.view
 	m.view = &v
+	if v.src != nil && y == headerH {
+		_, hits := v.sourceBar()
+		for _, h := range hits { // in the title, one cell further in
+			if x-3 >= h.x0 && x-3 < h.x1 {
+				return m, h.open(&v)
+			}
+		}
+	}
+	if v.path != "" || v.src != nil {
+		return m, nil
+	}
 	start, end := v.window(m.viewRows())
 	if i := start + y - headerH - 1; i >= start && i < end {
 		v.pick = i
@@ -238,6 +255,9 @@ func (v *viewer) window(rows int) (start, end int) {
 // viewerView is the viewer's pane: a title, then the list or the file.
 func (m Model) viewerView(inner int) string {
 	v, rows := m.view, m.viewRows()
+	if v.src != nil {
+		return m.sourceView(inner, rows)
+	}
 	if v.path == "" {
 		start, end := v.window(rows)
 		out := []string{head.Render("Files") + dim.Render("  of ") + bold.Render(v.task) +
@@ -317,6 +337,13 @@ func (m Model) viewerView(inner int) string {
 // viewerHelp is the footer while the viewer is shown.
 func (m Model) viewerHelp() string {
 	v := m.view
+	if v.src != nil {
+		help := "↑/↓ PgUp/PgDn scroll · ←/→ sideways"
+		if len(v.src.places) > 1 {
+			help += " · s step or tool"
+		}
+		return help + " · esc back · q quit"
+	}
 	if v.path == "" {
 		return "↑/↓ select · enter or click open · esc back · q quit"
 	}

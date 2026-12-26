@@ -52,6 +52,7 @@ internal/ui/picker.go  the run picker (o)
 internal/ui/viewer.go  a task's files (v); table.go: CSV and TSV as tables
 internal/fleur       run discovery (.fleur/runs/*), events.jsonl, the socket client
 internal/state       folds events into the view's state (a mirror of fleur.events)
+internal/source      where a task's step and tool are in the CWL files (s)
 internal/ui          the Bubble Tea model: Update (keys, events, clock) and View
 cmd/snapshot         render frames of recorded runs to HTML (docs, screenshots)
 ```

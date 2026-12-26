@@ -8,7 +8,8 @@
 // "confirm" shows the cancel prompt; FILTER is a task filter (all, active,
 // failed, done); "open" unfolds every task group; "sample" groups tasks by
 // sample; QUERY is a search; TAB a detail pane tab; FILE opens
-// that file of the task in the viewer ("?" lists them). All after MODE are
+// that file of the task in the viewer ("?" lists them, "step"
+// and "tool" are its CWL). All after MODE are
 // optional.
 package main
 
@@ -17,6 +18,7 @@ import (
 	"fmt"
 	"html"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -170,7 +172,7 @@ pre{background:` + defaultBg + `;padding:12px;border-radius:8px;overflow-x:auto;
 			evs = evs[:upto]
 		}
 		st := state.Fold(evs)
-		frame := ui.Snapshot(fleur.Run{Name: st.Run.Name}, st, ui.SnapshotOptions{
+		frame := ui.Snapshot(fleur.Run{Name: st.Run.Name, Dir: filepath.Dir(f[1])}, st, ui.SnapshotOptions{
 			Width: *width, Height: *height, Now: time.UnixMilli(st.Updated + 400),
 			Mode: f[4], Select: f[3], ConfirmCancel: f[5] == "confirm",
 			Light: *light, Filter: f[6], Open: f[7] == "open", BySample: f[8] == "sample", Query: f[9], Tab: f[10], View: f[11]})

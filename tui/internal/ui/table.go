@@ -26,6 +26,7 @@ type document struct {
 	lines []string // as text, safe to print
 	table *table   // nil: it doesn't look like one
 	cut   bool     // only the first viewMax bytes were read
+	mtime int64    // when the file was last changed (epoch ms)
 	note  string   // instead of content: why there is none
 }
 
@@ -67,7 +68,7 @@ func readDocument(path string) *document {
 	if bytes.IndexByte(b[:min(len(b), 8192)], 0) >= 0 {
 		return &document{note: "(a binary file, " + sizeStr(info.Size()) + ")"}
 	}
-	d := &document{}
+	d := &document{mtime: info.ModTime().UnixMilli()}
 	if len(b) > viewMax {
 		b, d.cut = b[:viewMax], true
 		if i := bytes.LastIndexByte(b, '\n'); i > 0 { // whole lines only
