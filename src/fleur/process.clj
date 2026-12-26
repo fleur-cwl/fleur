@@ -59,6 +59,10 @@
            ;; Resolved at call time to avoid a compile-time cycle
            ;; (fleur.workflow requires fleur.process to run its steps).
            "Workflow"        ((requiring-resolve 'fleur.workflow/run) tool provided-inputs opts)
+           ;; Usually caught before the workflow starts (fleur.workflow/run*).
+           "Operation"       (validate/fail-abstract!
+                              (when-let [path (seq (:task-path opts))]
+                                [(str/join "/" path)]))
            (throw (ex-info (str "Unsupported process class: " (pr-str (:class tool)))
                            {:class (:class tool)}))))))))
 

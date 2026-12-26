@@ -10,6 +10,7 @@
 # Knobs (files in $FAKE_SLURM_DIR):
 #   sbatch-fail-first N   the first N submissions fail ("Socket timed out")
 #   sbatch-fail-message M use M as the failure message instead
+#   sbatch-secs S         how long sbatch takes to answer, once the job is queued
 #   pending-secs S        how long a job stays PENDING (default 0.2)
 #   exitcode-lag S        hide .exitcode for S seconds after the job ends
 #                         (simulates shared-filesystem lag)
@@ -67,4 +68,5 @@ setsid bash -c '
   fi
 ' fake-job "$D" "$id" "$script" "$chdir" "$out" "$pending" "$lag" </dev/null >/dev/null 2>&1 &
 
+sleep "$(knob sbatch-secs 0)"
 echo "$id"

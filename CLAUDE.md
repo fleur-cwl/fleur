@@ -672,7 +672,10 @@ Every CWL document has a `class`. The four process types are `CommandLineTool`,
 `ExpressionTool`, `Workflow`, and `Operation`. Fleur handles `CommandLineTool`,
 `ExpressionTool`, and static-DAG `Workflow` processes with scatter/gather,
 conditional `when`, multi-source `linkMerge` and `pickValue` (all dispatched via
-`fleur.process/run`); `Operation` is not yet implemented. Input type shorthands (e.g. `n: int`, `int?`,
+`fleur.process/run`). An `Operation` is abstract and can't run: a top-level
+workflow fails before any task starts, naming its abstract steps
+(`fleur.source/abstract-steps`, sub-workflows included); steps under a `when`
+or a URL not downloaded yet only fail when reached. Input type shorthands (e.g. `n: int`, `int?`,
 `File[]`) are expanded by `fleur.preprocess/preprocess`, but `run` does not apply
 it automatically yet — preprocess the document first, or write inputs in full
 form (`n: {type: int}`).
@@ -908,5 +911,5 @@ This is the algorithm `build-command-line` implements (a port of cwltool's
 - ✅ Inline sub-workflow source refs are resolved per scope in
   `fleur.preprocess` (`resolve-workflow-refs`), so nested step ids that repeat
   an enclosing step's id don't collide.
-- Remaining Workflow gaps: `Operation` process class; full workflow output
+- Remaining Workflow gaps: binding an `Operation` to a concrete tool; full workflow output
   type validation (only an array-into-non-array check exists).
