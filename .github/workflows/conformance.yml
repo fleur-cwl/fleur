@@ -1,0 +1,60 @@
+name: Conformance
+
+# The CWL v1.2 conformance suite, started by hand: Actions > Conformance > Run
+# workflow. The report is on the run's page, under Artifacts.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Install Clojure CLI
+        run: curl -sL https://download.clojure.org/install/linux-install.sh | sudo bash
+      - name: Install cwltest
+        run: pip install cwltest==2.7.20261106145043
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+          key: cljdeps-${{ hashFiles('deps.edn') }}
+          restore-keys: cljdeps-
+      - name: Run the suite (a test in conformance/passing.txt that fails is an error)
+        env:
+          FAIL_ON_REGRESSION: '1'
+          TIMEOUT: '300'
+        run: scripts/conformance.sh
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: cat target/conformance/summary.md >> "$GITHUB_STEP_SUMMARY"
+      # One HTML file, not zipped, so it opens in the browser.
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: target/conformance/report.html
+          archive: false
+          if-no-files-found: error
+      # To look into failures: cwltest's log and per-test results.
+      - name: Upload the raw results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: conformance-results
+          path: |
+            target/conformance/*.txt
+            target/conformance/*.log
+            target/conformance/junit.xml
