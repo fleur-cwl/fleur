@@ -63,7 +63,7 @@ Fleur passes all 378 tests of the official CWL v1.2 conformance suite. The
 workflows you write for it are plain CWL that other runners can run too, and
 you can use existing CWL tools directly from their URLs.
 
-[CWL support](cwl-support.md) · [Coming from Nextflow](nextflow.md)
+[CWL support](cwl-support.md) · [Conformance report](https://fleur-cwl.github.io/fleur/conformance/) · [Coming from Nextflow](nextflow.md)
 
 ## For Clojure programmers
 
