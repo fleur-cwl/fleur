@@ -8,6 +8,7 @@
 #        BUILD=0 scripts/conformance.sh        # skip rebuilding the uberjar
 #        RUNNER_ARGS="--container-engine apptainer" scripts/conformance.sh --tags docker
 #                                              # extra cwl-runner flags (word-split)
+#        FAIL_ON_REGRESSION=1 scripts/conformance.sh   # exit 1 if a baseline test fails
 #
 # Requirements: python3 + `pip install cwltest`, Java, Clojure CLI, git.
 #
@@ -17,6 +18,8 @@
 #   errors.txt   most common failure messages (to pick work)
 #   passing.txt  sorted list of passing test ids
 #   summary.txt  pass counts per tag
+#   report.html  all of it as one self-contained page
+#   summary.md   the result in short, for a GitHub Actions job summary
 # and a diff against conformance/passing.txt (the committed baseline) is
 # printed: newly passing tests and regressions. Promote with:
 #   cp target/conformance/passing.txt conformance/passing.txt
@@ -97,10 +100,22 @@ print("\n".join(lines)); print("--- most common failure messages (target/conform
 PY
 
 base="$repo/conformance/passing.txt"
+lost=""
 if [[ -f "$base" ]]; then
   newly="$(comm -13 "$base" "$out/passing.txt")"
   lost="$(comm -23 "$base" "$out/passing.txt")"
   echo "--- newly passing: $(grep -c . <<<"$newly" || true)"; [[ -n "$newly" ]] && echo "$newly"
   echo "--- regressions:   $(grep -c . <<<"$lost" || true)"; [[ -n "$lost" ]] && echo "$lost"
 fi
+
+run_url=""
+[[ -n "${GITHUB_RUN_ID:-}" ]] && run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+python3 "$repo/scripts/conformance-report.py" "$out" --baseline "$base" \
+        --suite-dir "$suite_dir" --suite-rev "$suite_rev" \
+        --version "$(cat "$repo/resources/fleur/version.txt")" \
+        --commit "$(git -C "$repo" rev-parse HEAD 2>/dev/null || true)" \
+        --runner-args="${RUNNER_ARGS:-}" --run-url "$run_url"
+echo "--- report: $out/report.html"
+
+[[ "${FAIL_ON_REGRESSION:-0}" == "1" && -n "$lost" ]] && exit 1
 exit 0

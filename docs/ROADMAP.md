@@ -19,7 +19,9 @@ Keep it current: tick items off and update the scoreboard as work lands.
   `pip install cwltest`) builds the uberjar, runs the CWL v1.2 suite, and prints
   a per-tag pass table, the most common failure messages, and a diff against
   the committed baseline `conformance/passing.txt` (newly passing tests and
-  **regressions**). Useful variants:
+  **regressions**). `target/conformance/report.html` shows the same as a page.
+  The Conformance workflow on GitHub does all this when started by hand.
+  Useful variants:
   - `BUILD=0 scripts/conformance.sh -n 1-30`: a subset, without a rebuild.
   - `scripts/conformance.sh --tags shell_command`: one tag.
   - Run a single test by hand: `cd .conformance/cwl-v1.2 && ../../bin/cwl-runner

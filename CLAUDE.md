@@ -547,7 +547,12 @@ v0.2.0`. Archive names carry no version: `docs/install.md` links to
 `scripts/conformance.sh` runs the official CWL v1.2 conformance tests (via
 `cwltest`, `pip install cwltest`) against the uberjar and prints a per-tag pass
 table, the most common failure messages, and a diff (newly passing /
-regressions) against the committed baseline `conformance/passing.txt`. See
+regressions) against the committed baseline `conformance/passing.txt`. It also
+writes `target/conformance/report.html`, one self-contained page
+(`scripts/conformance-report.py`, standard library only).
+`.github/workflows/conformance.yml` runs the suite when started by hand
+(`gh workflow run conformance.yml`), uploads that page as an artifact and fails
+if a baseline test does (`FAIL_ON_REGRESSION=1`). See
 `docs/ROADMAP.md` for the plan, scoreboard and working rules.
 
 ### Cockpit TUI (`tui/`)
