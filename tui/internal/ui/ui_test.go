@@ -428,7 +428,7 @@ func TestRerunKeys(t *testing.T) {
 
 	m.st.Run.Rerunnable, m.st.Run.Cwd = true, "/somewhere"
 	wide, _ := m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
-	if !strings.Contains(plain(wide.(Model)), "r rerun · R from step") {
+	if !strings.Contains(plain(wide.(Model)), "r rerun · ") {
 		t.Errorf("no rerun keys in the footer:\n%s", plain(wide.(Model)))
 	}
 	m = press(m, "r")

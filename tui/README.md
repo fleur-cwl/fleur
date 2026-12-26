@@ -49,6 +49,7 @@ go build -o fleur-tui .
 ```
 main.go              flags, find the run, live (socket) or replay (events.jsonl)
 internal/ui/picker.go  the run picker (o)
+internal/ui/help.go    every key (?): keep docs/tui.md in step
 internal/ui/viewer.go  a task's files (v); table.go: CSV and TSV as tables
 internal/fleur       run discovery (.fleur/runs/*), events.jsonl, the socket client
 internal/state       folds events into the view's state (a mirror of fleur.events)

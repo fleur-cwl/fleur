@@ -37,6 +37,7 @@ work/
 | `inputs.json` | the inputs it started with, as a job file you can run again |
 | `outputs.json` | the workflow's outputs, if it succeeded |
 | `events.jsonl` | everything that happened, one event per line |
+| `run.log` | what Fleur printed, for a run started with [`--watch`](tui.md#start-and-watch) |
 | `cache/` | the index `--resume` uses to find finished tasks |
 | `control.json` | while the run is going: how to connect to it ([control protocol](protocol.md)) |
 

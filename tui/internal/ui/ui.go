@@ -41,6 +41,8 @@ type Model struct {
 	scroll        int             // detail pane: lines scrolled (back from the end for logs)
 	back          []string        // selections before following links (detail pane), for back
 	width, height int
+	help          bool   // the list of keys (?) is open, over everything else
+	helpTop       int    // the first line of it shown
 	confirm       string // "cancel" or "rerun": waiting for y/n; "leave": for c or q
 	started       string // the id of the run started for this view (`fleur run --watch`)
 	rerunFrom     string // the step glob to rerun from ("" = just resume)
@@ -358,6 +360,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, tea.Quit
 		}
+		if m.help {
+			return m.helpKey(key), nil
+		}
+		if key == "?" && !m.searching {
+			m.help, m.helpTop, m.status = true, 0, ""
+			return m, nil
+		}
 		if m.picking {
 			return m.pickerKey(key)
 		}
@@ -471,6 +480,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.loadDetail()
 	case tea.MouseClickMsg:
+		if m.help {
+			m.help = msg.Mouse().Button != tea.MouseLeft
+			return m, nil
+		}
 		if mm := msg.Mouse(); mm.Button == tea.MouseLeft && m.picking {
 			return m.pickerClick(mm.Y)
 		}
@@ -484,6 +497,15 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.loadDetail()
 		}
 	case tea.MouseWheelMsg:
+		if m.help {
+			switch msg.Mouse().Button {
+			case tea.MouseWheelDown:
+				return m.helpScroll(1), nil
+			case tea.MouseWheelUp:
+				return m.helpScroll(-1), nil
+			}
+			return m, nil
+		}
 		if m.picking {
 			if msg.Mouse().Button == tea.MouseWheelDown {
 				m.pick = min(m.pick+1, max(0, len(m.runs)-1))
@@ -1465,25 +1487,27 @@ func (m Model) View() tea.View {
 	steps := pane(m.steps(inner, l.stepRows), w, l.stepRows)
 	tasks := pane(m.tasks(inner, l.taskRows), w, 1+l.taskRows)
 	detail := pane(m.detailPane(inner, l.detailRows), w, l.detailRows)
-	// what has a button on screen (f show, t group, 1-6 tab) is left out: the rest
-	// just fits in 100 columns
+	// the most useful ones, in 100 columns: ? lists them all
 	help := "↑/↓ select · enter fold · / search · v files · s source"
 	if (m.client != nil && !m.disconnected || m.modeLabel == "live") && m.st.Run.Status == "running" {
 		help += " · c cancel run"
 	}
 	if m.canRerun() {
-		help += " · r rerun · R from step"
+		help += " · r rerun"
 	}
-	help += " · o runs · q quit"
+	help += " · o runs · ? keys · q quit"
 	footer := dim.Render(help)
 	if m.picking {
-		footer = dim.Render("↑/↓ select · enter or click open · esc back · q quit")
+		footer = dim.Render("↑/↓ select · enter or click open · esc back · ? keys · q quit")
 	}
 	if m.view != nil {
 		footer = dim.Render(m.viewerHelp())
 	}
 	if m.searching {
 		footer = dim.Render("typing a search · enter or click elsewhere to keep it · esc to clear it")
+	}
+	if m.help {
+		footer = dim.Render(m.helpFooter())
 	}
 	if m.status != "" {
 		footer = bold.Render(m.status) + "  " + footer
@@ -1494,6 +1518,9 @@ func (m Model) View() tea.View {
 	}
 	if m.view != nil {
 		body = []string{header, pane(m.viewerView(inner), w, m.viewRows())}
+	}
+	if m.help {
+		body = []string{header, pane(m.helpView(inner), w, m.viewRows())}
 	}
 	v := tea.NewView(lipgloss.JoinVertical(lipgloss.Left, append(body, truncANSI(footer, w))...))
 	v.AltScreen = true

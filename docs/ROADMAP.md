@@ -371,36 +371,20 @@ report/`fleur log` work so those build on the same navigation model.
 - Spec the protocol in `docs/protocol.md`; a conformance-style test drives a
   run through a socket client.
 
-### 6d. Cockpit TUI (separate client) (scaffold ✅)
-- ✅ Scaffold in `tui/` (Go 1.27, Bubble Tea v2 + Lip Gloss v2):
-  `fleur-tui [-w WORKDIR] [RUN]` follows a live run over the control socket
-  (`hello`, `subscribe` from 0, `read` for the stderr pane, `cancel`) or
-  replays a finished run's `events.jsonl`; header/counts, steps with scatter
-  progress, task table (status, exit, wall time, peak RSS), stderr tail.
-  Go was chosen over Textual (the spike step is skipped).
-- A separate program speaking the 6c protocol, so it can use the best TUI
-  stack available rather than a JVM one (Lanterna/JLine 3 feel dated).
-  Pick by a short spike (a step list + task table + stderr tail + mouse, over
-  SSH and in tmux):
-  - **Go + Bubble Tea** (Charm: Lip Gloss, Bubbles): polished, Elm
-    architecture (close to re-frame), and a single static binary to copy to
-    a cluster head node. Leading candidate.
-  - **Python + Textual**: richest widgets (DataTable, Tree that maps onto
-    nav, CSS-like layout), excellent mouse support, can also serve in a
-    browser; deployment on clusters via `pipx`/`uv tool install`.
-  - Rust + Ratatui: capable but lower-level; only if there's another reason.
-- A k9s-style live view: DAG/step list with status and scatter progress, task
-  table filtered by status, tailing stderr pane, SLURM pending/running counts
-  and job states, resource use per task, run summary.
-- Actions at a keypress or click: cancel a task/step, retry with more memory or
-  time, pause/resume scheduling, open a shell in a task's work dir, copy the
-  command, jump to outputs, drill into any value (nav).
-- Launch: `fleur attach <run>` execs the cockpit binary when installed
-  (`fleur run --tui` starts the run and attaches). The plain stderr view stays
-  the default (batch/CI friendly).
-- Cost: a second codebase and a protocol to version; keep the protocol small
-  and data-shaped. Location (this repo under `cockpit/` vs its own repo) to
-  decide with the spike.
+### 6d. Cockpit TUI (separate client) ✅
+- `tui/` (Go, Bubble Tea v2 + Lip Gloss v2), a static binary, `fleur-tui`,
+  behind `fleur watch` and `fleur runs`. It follows a live run over the 6c
+  protocol, or replays a finished run's `events.jsonl`. Guide: `docs/tui.md`;
+  for working on it: `tui/README.md`.
+- ✅ Steps with progress and time left, tasks grouped by step or sample with
+  filters and search, details and logs, provenance links between tasks, a
+  file viewer with CSV/TSV tables, the CWL behind a task, a run picker.
+- ✅ Actions: cancel the run, rerun it (also from a step), start a run
+  (`fleur run --watch`).
+- Still to do: cancel or retry one task, more memory or time for a retry,
+  pause/resume scheduling, opening a shell in a task's work dir, and resource
+  use while a task runs.
+- The plain stderr view stays the default (batch/CI friendly).
 
 ### 6e. Other Clojure-native ideas
 - **CWL as Clojure data**: author workflows as EDN + ordinary functions
