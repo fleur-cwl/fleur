@@ -239,10 +239,43 @@
 
 (defprotocol ^:private Internal
   (submit-loop [ex])
+  (submit-one [ex task live?]
+    "Submit `task` with sbatch; returns when it was submitted (ms), or nil.")
   (poll-loop [ex])
   (poll-once [ex])
   (finish! [ex id result])
   (scancel! [ex job-ids]))
+
+;; `state` is shared by the submitter, the poller and whoever cancels:
+;;   :jobs        task id -> {:task :future :status :job-id :slot? :cancelled? ...}
+;;   :submitting? an sbatch call is under way (its job id isn't recorded yet)
+;;   :shutdown?   set by shutdown!
+;;   :exiting?    the JVM is going down (Ctrl-C): start no more sbatch calls
+
+(defn- update-job!
+  "Apply `f` to a job that is still tracked; returns the updated job, or nil
+   when it has finished or been cancelled meanwhile. Always update jobs with
+   this: a plain `update-in` would bring a removed job back as a partial entry."
+  [state id f & args]
+  (get-in (swap! state (fn [s] (if (get-in s [:jobs id])
+                                 (apply update-in s [:jobs id] f args)
+                                 s)))
+          [:jobs id]))
+
+(defn- begin-sbatch!
+  "Claim the right to call sbatch: false once the executor is stopping."
+  [state]
+  (let [s (swap! state #(if (or (:shutdown? %) (:exiting? %)) % (assoc % :submitting? true)))]
+    (not (or (:shutdown? s) (:exiting? s)))))
+
+(defn- end-sbatch! [state] (swap! state assoc :submitting? false))
+
+(defn- await-submitter!
+  "Wait (up to 30s) for an sbatch call under way, so that its job can be
+   cancelled too. The executor must already be stopping."
+  [state ^Thread submitter]
+  (when (and submitter (:submitting? @state) (not= submitter (Thread/currentThread)))
+    (.join submitter 30000)))
 
 (defrecord SlurmExecutor [cfg state ^java.util.concurrent.LinkedBlockingQueue pending
                           ^Semaphore slots threads hook]
@@ -258,24 +291,25 @@
       fut))
 
   (cancel! [this task-id]
-    (when-let [j (get-in @state [:jobs task-id])]
-      (swap! state assoc-in [:jobs task-id :cancelled?] true)
+    ;; marked first: a submission under way then either has its job id in `j`,
+    ;; or sees the mark and scancels the job itself
+    (when-let [j (update-job! state task-id assoc :cancelled? true)]
       (when-let [job-id (:job-id j)]
         (scancel! this [job-id]))
       (finish! this task-id ::cancelled))
     nil)
 
   (shutdown! [this]
-    (when-not (:shutdown? @state)
-      (swap! state assoc :shutdown? true)
-      (let [jobs (:jobs @state)
-            job-ids (keep (comp :job-id val) jobs)]
-        (doseq [id (keys jobs)] (swap! state assoc-in [:jobs id :cancelled?] true))
-        (when (seq job-ids) (scancel! this job-ids))
-        (doseq [id (keys jobs)] (finish! this id ::cancelled)))
-      (doseq [^Thread t @threads] (.interrupt t))
-      (when-let [h @hook]
-        (try (.removeShutdownHook (Runtime/getRuntime) h) (catch IllegalStateException _ nil))))
+    (let [[old {:keys [jobs]}] (swap-vals! state
+                                           (fn [s] (assoc s :shutdown? true
+                                                          :jobs (update-vals (:jobs s) #(assoc % :cancelled? true)))))]
+      (when-not (:shutdown? old)
+        (scancel! this (keep (comp :job-id val) jobs))
+        (doseq [id (keys jobs)] (finish! this id ::cancelled))
+        (await-submitter! state (first @threads))
+        (doseq [^Thread t @threads] (.interrupt t))
+        (when-let [h @hook]
+          (try (.removeShutdownHook (Runtime/getRuntime) h) (catch IllegalStateException _ nil)))))
     nil)
 
   Internal
@@ -283,10 +317,10 @@
     (let [rate (:submitRateLimit cfg)
           gap-ms (when rate (long (/ (* 1000.0 (:per-secs rate)) (:n rate))))]
       (loop [last-submit 0]
-        (when-not (:shutdown? @state)
+        (when-not (or (:shutdown? @state) (:exiting? @state))
           (let [id (.poll pending 500 TimeUnit/MILLISECONDS)
                 live? #(let [j (get-in @state [:jobs id])]
-                         (and j (not (:cancelled? j)) (not (:shutdown? @state))))]
+                         (and j (not (:cancelled? j)) (not (:shutdown? @state)) (not (:exiting? @state))))]
             (if-not (and id (live?))
               (recur last-submit)
               ;; queue-size cap: one permit per job in the SLURM queue
@@ -298,54 +332,70 @@
                 (if-not acquired?
                   (recur last-submit)
                   (let [_ (when gap-ms (sleep-ms (- (+ last-submit gap-ms) (now))))
-                        task (get-in @state [:jobs id :task])
-                        dir (:dir task)
-                        _ (swap! state assoc-in [:jobs id :slot?] true)
-                        result (try
-                                 (wd/add-header! dir (wd/render-sbatch-header task (job-opts cfg task)))
-                                 (loop [attempt 1 backoff (:retry-backoff-ms cfg)]
-                                   (let [r (run-command (cmd cfg :sbatch "--parsable" (wd/path dir :command-run))
-                                                        (:command-timeout cfg))
-                                         job-id (first (str/split (str/trim (:out r)) #"[;\s]"))]
-                                     (cond
-                                       (and (zero? (:exit r)) (re-matches #"\d+(_\d+)?" (str job-id)))
-                                       {:job-id job-id}
+                        task (:task (update-job! state id assoc :slot? true))]
+                    (cond
+                      ;; cancelled while waiting: finish! didn't know of the slot
+                      (nil? task) (do (.release slots) (recur last-submit))
+                      ;; cancelled just now, or stopping: whoever does it finishes the job
+                      (not (live?)) (recur last-submit)
+                      :else
+                      (let [submitted (submit-one this task live?)]
+                        (end-sbatch! state)
+                        (recur (or submitted last-submit)))))))))))))
 
-                                       (or (>= attempt (:submit-retries cfg)) (not (live?))
-                                           (permanent-sbatch-error? (str (:err r) "\n" (:out r))))
-                                       {:error (str "sbatch failed (exit " (:exit r) "): "
-                                                    (one-line (str (:err r) "\n" (:out r)))
-                                                    " [" (describe-opts (job-opts cfg task)) "]"
-                                                    (when (permanent-sbatch-error? (str (:err r) "\n" (:out r)))
-                                                      (str "; check the `slurm:` and `steps:` settings in your"
-                                                           " config (see `--show-config`)")))}
+  (submit-one [this task live?]
+    (let [{:keys [id dir]} task
+          result (try
+                   (wd/add-header! dir (wd/render-sbatch-header task (job-opts cfg task)))
+                   (loop [attempt 1 backoff (:retry-backoff-ms cfg)]
+                     (if-not (begin-sbatch! state)
+                       {:stopping? true}
+                       (let [r (run-command (cmd cfg :sbatch "--parsable" (wd/path dir :command-run))
+                                            (:command-timeout cfg))
+                             job-id (first (str/split (str/trim (:out r)) #"[;\s]"))]
+                         (cond
+                           (and (zero? (:exit r)) (re-matches #"\d+(_\d+)?" (str job-id)))
+                           {:job-id job-id}
 
-                                       :else
-                                       (do (log/executor-warning!
-                                            {:message (str "sbatch failed for " (:label task) " (attempt "
-                                                           attempt "/" (:submit-retries cfg) "), retrying in "
-                                                           (quot backoff 1000) "s: " (one-line (:err r)))})
-                                           (sleep-ms backoff)
-                                           (recur (inc attempt) (min 60000 (* 2 backoff)))))))
-                                 (catch Throwable t {:error (str "cannot submit task: " (.getMessage t))}))]
-                    (if-let [job-id (:job-id result)]
-                      (let [t (now)]
-                        (swap! state update-in [:jobs id] assoc :job-id job-id :status :pending
-                               :submitted-ms t)
-                        (try (wd/write-task-edn! (assoc task :slurm-job-id job-id))
-                             (catch Exception _ nil))
-                        (log/task-submitted! {:step (:label task) :job-id job-id :workdir dir
-                                              :task-id id})
-                        (log/task-state! {:step (:label task) :tag (:tag task) :job-id job-id :state :pending
-                                          :workdir dir})
-                        ;; cancelled while sbatch was running
-                        (when (get-in @state [:jobs id :cancelled?])
-                          (scancel! this [job-id])
-                          (finish! this id ::cancelled))
-                        (recur t))
-                      (do (finish! this id (ex-info (str (:label task) ": " (:error result))
-                                                    {:task-id id :workdir dir}))
-                          (recur last-submit))))))))))))
+                           (or (>= attempt (:submit-retries cfg)) (not (live?))
+                               (permanent-sbatch-error? (str (:err r) "\n" (:out r))))
+                           {:error (str "sbatch failed (exit " (:exit r) "): "
+                                        (one-line (str (:err r) "\n" (:out r)))
+                                        " [" (describe-opts (job-opts cfg task)) "]"
+                                        (when (permanent-sbatch-error? (str (:err r) "\n" (:out r)))
+                                          (str "; check the `slurm:` and `steps:` settings in your"
+                                               " config (see `--show-config`)")))}
+
+                           :else
+                           (do (end-sbatch! state)
+                               (log/executor-warning!
+                                {:message (str "sbatch failed for " (:label task) " (attempt "
+                                               attempt "/" (:submit-retries cfg) "), retrying in "
+                                               (quot backoff 1000) "s: " (one-line (:err r)))})
+                               (sleep-ms backoff)
+                               (recur (inc attempt) (min 60000 (* 2 backoff))))))))
+                   (catch Throwable t {:error (str "cannot submit task: " (.getMessage t))}))
+          job-id (:job-id result)]
+      (cond
+        job-id
+        (let [t (now)
+              j (update-job! state id assoc :job-id job-id :status :pending :submitted-ms t)]
+          (if (or (nil? j) (:cancelled? j))
+            ;; cancelled while sbatch was running
+            (do (scancel! this [job-id])
+                (finish! this id ::cancelled))
+            (do (try (wd/write-task-edn! (assoc task :slurm-job-id job-id))
+                     (catch Exception _ nil))
+                (log/task-submitted! {:step (:label task) :job-id job-id :workdir dir
+                                      :task-id id})
+                (log/task-state! {:step (:label task) :tag (:tag task) :job-id job-id :state :pending
+                                  :workdir dir})))
+          t)
+
+        (:error result)
+        (do (finish! this id (ex-info (str (:label task) ": " (:error result))
+                                      {:task-id id :workdir dir}))
+            nil))))
 
   (poll-loop [this]
     (let [interval (long (* 1000 (:pollInterval cfg)))]
@@ -387,9 +437,9 @@
                      ;; still in the queue
                      (and st (active-states st))
                      (let [s (if (= st "PENDING") :pending :running)]
-                       (when (not= s status)
-                         (swap! state update-in [:jobs id] merge
-                                (cond-> {:status s} (= s :running) (assoc :start-ms t)))
+                       (when (and (not= s status)
+                                  (update-job! state id merge
+                                               (cond-> {:status s} (= s :running) (assoc :start-ms t))))
                          (log/task-state! {:step (:label task) :tag (:tag task) :job-id job-id :state s :workdir dir}))
                        acc)
 
@@ -410,9 +460,9 @@
 
                      :else
                      (do (when-not (:left-ms j)
-                           (swap! state update-in [:jobs id] assoc :left-ms t))
+                           (update-job! state id assoc :left-ms t))
                          (when known-final
-                           (swap! state update-in [:jobs id] assoc :final-state known-final))
+                           (update-job! state id assoc :final-state known-final))
                          (conj acc id)))))
                []
                tracked)
@@ -442,11 +492,11 @@
                             (when (and info (not (active-states (:state info)))) (:state info)))
                   code (wd/read-exitcode (:dir (:task j)))]
               (when info
-                (swap! state update-in [:jobs id] assoc :final-exit (:exit info)))
+                (update-job! state id assoc :final-exit (:exit info)))
               (cond
                 (and info (active-states (:state info)))
                 ;; squeue lag: accounting still has it queued/running
-                (swap! state update-in [:jobs id] dissoc :left-ms)
+                (update-job! state id dissoc :left-ms)
 
                 code (finish! this id {:exit code :state final})
 
@@ -465,7 +515,7 @@
                                   :missing-exitcode? true})
 
                 :else
-                (when final (swap! state update-in [:jobs id] assoc :final-state final)))))))))
+                (when final (update-job! state id assoc :final-state final)))))))))
 
   (finish! [this id result]
     (let [[old _] (swap-vals! state update :jobs dissoc id)
@@ -543,6 +593,8 @@
                   .start))
         hook (Thread. ^Runnable
               (fn []
+                (swap! state assoc :exiting? true)
+                (await-submitter! state (first @(:threads ex)))
                 (let [job-ids (keep (comp :job-id val) (:jobs @state))]
                   (when (and (seq job-ids) (not (:shutdown? @state)))
                     (binding [*out* *err*]

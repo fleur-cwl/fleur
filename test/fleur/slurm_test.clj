@@ -199,6 +199,44 @@
           (doseq [f futs] (is (thrown? CancellationException (ex/await-result f))))))
       (finally (ex/shutdown! exr)))))
 
+(defn- wait-for
+  "Poll until `(f)` is truthy (its value), or nil after `secs`."
+  [secs f]
+  (let [end (+ (System/currentTimeMillis) (* 1000 secs))]
+    (loop []
+      (or (f) (when (< (System/currentTimeMillis) end) (Thread/sleep 20) (recur))))))
+
+(deftest cancel-while-submitting-test
+  (testing "a task cancelled while sbatch runs: its job is scancelled"
+    (doseq [[how stop!] {"cancel!" ex/cancel!
+                         "shutdown!" (fn [exr _] (ex/shutdown! exr))}]
+      (testing how
+        (let [[exr d] (make-exr {:knobs {"sbatch-secs" 1}})]
+          (try
+            (let [task (make-task ["sleep" "30"])
+                  fut (ex/submit! exr task)]
+              (is (wait-for 10 #(seq (lines (io/file d "occupancy")))) "sbatch is running")
+              (stop! exr (:id task))
+              (is (thrown? CancellationException (ex/await-result fut)))
+              (is (wait-for 10 #(seq (lines (io/file d "scancel.log")))) "the job was scancelled")
+              (is (empty? (:jobs @(:state exr))))
+              (when (= "cancel!" how)
+                (is (= 0 (:exit (result (ex/submit! exr (make-task ["true"])))))
+                    "later tasks still run")))
+            (finally (ex/shutdown! exr)))))))
+  (testing "a task cancelled while waiting for the rate limit is not submitted, and later ones are"
+    (let [[exr d] (make-exr {:queueSize 1 :submitRateLimit {:n 1 :per-secs 1.5}})]
+      (try
+        (is (= 0 (:exit (result (ex/submit! exr (make-task ["true"]))))))
+        (let [b (make-task ["true"])
+              fb (ex/submit! exr b)]
+          (Thread/sleep 200)
+          (ex/cancel! exr (:id b))
+          (is (thrown? CancellationException (ex/await-result fb)))
+          (is (= 0 (:exit (result (ex/submit! exr (make-task ["true"]))))))
+          (is (= 2 (count (lines (io/file d "occupancy"))))))
+        (finally (ex/shutdown! exr))))))
+
 (deftest queue-size-test
   (testing "at most queueSize jobs are in the queue at once"
     (let [[exr d] (make-exr {:queueSize 2})]
