@@ -65,6 +65,7 @@ search box. Hold shift while dragging to select text.
 | `t` | group by step or by sample |
 | `1`–`6` | switch details tab |
 | `v` | open the task's files |
+| `s` | show the CWL it comes from |
 | `q` | quit |
 
 ## Trace where a file came from
@@ -93,6 +94,19 @@ and BED files.
 
 Only the first 4 MB of a file is read, and cells are cut at 40 characters: use
 `t` to see them in full.
+
+## See the CWL behind a task
+
+`s` shows where the selected task is defined: its step in the workflow, or in
+the sub-workflow it belongs to. Press `s` again for the tool that the step runs,
+and `esc` to go back. The rest of the file is dimmed.
+
+It shows the file as it is now, not as it was when the run started, and says
+"newer than the run" if it may have changed. Tools given as a URL are shown from
+the copy that the run downloaded.
+
+Only steps that run a tool have tasks, so an `ExpressionTool` step can't be
+looked up this way.
 
 ## Cancel or rerun
 

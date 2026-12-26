@@ -52,7 +52,8 @@ type Resources struct {
 // Task is one tool invocation (keyed by its work directory).
 type Task struct {
 	Workdir, Label, Status, JobID, Reason string
-	Tag                                   string // fleur:tag, e.g. a sample id
+	Steps                                 []string // the steps it is in, outermost first (no scatter indices)
+	Tag                                   string   // fleur:tag, e.g. a sample id
 	Attempt                               int
 	Exit                                  *int
 	Start, End                            int64
@@ -62,6 +63,17 @@ type Task struct {
 	Inputs, Outputs                       []File
 	TimedOut                              bool
 	MaxAttempts                           int // known once the task was retried
+}
+
+// setPath reads a task event's path: step names and scatter indices.
+func (t *Task) setPath(d map[string]any) {
+	t.Steps = nil
+	ps, _ := d["path"].([]any)
+	for _, p := range ps {
+		if s, ok := p.(string); ok {
+			t.Steps = append(t.Steps, s)
+		}
+	}
 }
 
 // files reads a task event's file manifest.
@@ -252,6 +264,7 @@ func (s *State) Apply(ev fleur.Event) {
 	case "task-start":
 		t := s.task(str(d, "workdir"))
 		t.Label, t.Status, t.Start = str(d, "step"), "submitted", ev.T
+		t.setPath(d)
 		if tag := str(d, "tag"); tag != "" {
 			t.Tag = tag
 		}
@@ -322,6 +335,7 @@ func (s *State) Apply(ev fleur.Event) {
 	case "task-cached":
 		t := s.task(str(d, "workdir"))
 		t.Label, t.Status, t.Start, t.End = str(d, "step"), "cached", ev.T, ev.T
+		t.setPath(d)
 		if tag := str(d, "tag"); tag != "" {
 			t.Tag = tag
 		}

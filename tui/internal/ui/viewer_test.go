@@ -209,3 +209,70 @@ func TestClickOpensAFile(t *testing.T) {
 	m = click(m, ".command.sh") // in the files tab
 	has(t, m, ".command.sh", "1 line")
 }
+
+// sourceModel is a run of a workflow whose step align (per sample) runs
+// tools/bwa.cwl. The files are older than the run.
+func sourceModel(t *testing.T, steps ...any) Model {
+	d := t.TempDir()
+	run := filepath.Join(d, "work/.fleur/runs/r1")
+	wf := write(t, d, "wf.cwl", "class: Workflow\nsteps:\n"+strings.Repeat("  # filler\n", 40)+
+		"  align:\n    run: tools/bwa.cwl\n    out: [bam]\n  other: {run: gone.cwl}\n"+strings.Repeat("# end\n", 40))
+	write(t, d, "tools/bwa.cwl", "class: CommandLineTool\ndoc: |\n  Aligns reads: all of them\nbaseCommand: bwa\n")
+	write(t, run, "run.edn", fmt.Sprintf("{:document %q}", wf))
+	st := state.Fold([]fleur.Event{
+		{Seq: 1, T: 1 << 50, Event: "run-start", Data: map[string]any{"name": "x", "cwd": d}},
+		{Seq: 2, T: 1<<50 + 1, Event: "task-start", Data: map[string]any{"workdir": d + "/work/ab/c", "step": "t", "path": steps}},
+	})
+	m := New(fleur.Run{Name: "x", ID: "r1", Dir: run}, nil, st)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	return next.(Model)
+}
+
+func TestSourceView(t *testing.T) {
+	key := func(s string) tea.Msg { return tea.KeyPressMsg{Code: []rune(s)[0], Text: s} }
+	esc := tea.KeyPressMsg{Code: tea.KeyEscape}
+	// s finds the source, then reads the file
+	open := func(m Model) Model {
+		next, cmd := m.Update(key("s"))
+		next, cmd = next.(Model).Update(cmd())
+		if cmd != nil {
+			next, _ = next.(Model).Update(cmd())
+		}
+		return next.(Model)
+	}
+	m := open(sourceModel(t, "align", 2.0))
+	has(t, m, "step align", "tool bwa.cwl", "43    align:", "44      run: tools/bwa.cwl", "wf.cwl", "of 86")
+	if strings.Contains(plain(m), "newer than the run") {
+		t.Error("the file is older than the run")
+	}
+	m = do(m, key("s"))
+	has(t, m, "1  class: CommandLineTool", "baseCommand: bwa", "tools/bwa.cwl", "4 lines")
+	// the title's tabs can be clicked
+	m = do(m, tea.MouseClickMsg{X: 5, Y: headerH, Button: tea.MouseLeft})
+	has(t, m, "43    align:")
+	if m = do(m, esc); m.view != nil {
+		t.Error("esc did not close the source")
+	}
+	m.st.Run.Start = 1
+	has(t, open(m), "newer than the run")
+
+	has(t, open(sourceModel(t, "other")), "step other", "no tool: ", "gone.cwl")
+	has(t, open(sourceModel(t, "nope")), "Can't show its CWL", `no step "nope" in wf.cwl`)
+	if m = do(open(sourceModel(t, "nope")), key("s")); m.view != nil {
+		t.Error("s did not close the view")
+	}
+}
+
+func TestYamlLine(t *testing.T) {
+	coloured := func(l string) bool { return yamlLine(l) != l && ansiRe.ReplaceAllString(yamlLine(l), "") == l }
+	for _, l := range []string{"class: Workflow", "  - id: x", "    fleur:tag: $(inputs.x)", `  "run": "a.cwl"`, "# note"} {
+		if !coloured(l) {
+			t.Errorf("not coloured: %q", l)
+		}
+	}
+	for _, l := range []string{"  Aligns reads: all of them", "", "  plain", "https://x.org"} {
+		if yamlLine(l) != l {
+			t.Errorf("coloured: %q", l)
+		}
+	}
+}

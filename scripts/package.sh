@@ -39,6 +39,9 @@ git ls-files workflows/demo | while read -r f; do install -D -m 644 "$f" "$commo
     for l in "$dir"/LICENSE* "$dir"/COPYING*; do
       [[ -f "$l" ]] && cp "$l" "$common/licenses/go/${mod//\//_}-$(basename "$l")" && found=1
     done
+    for l in "$dir"/NOTICE*; do # to be passed on too (Apache 2.0)
+      [[ -f "$l" ]] && cp "$l" "$common/licenses/go/${mod//\//_}-$(basename "$l")"
+    done
     [[ $found = 1 ]] || { echo "package.sh: no licence file for $mod" >&2; exit 1; }
   done
 cp "$(cd tui && go env GOROOT)/LICENSE" "$common/licenses/go/go-LICENSE"

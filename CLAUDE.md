@@ -583,7 +583,10 @@ indented under the run they resumed; status/counts from each run's last
 light palettes, picked from the terminal's background; reverse-video
 selection below 256 colours), as do the panes' titled borders (`pane`) and
 progress bars (`bar`). `v` or a click opens a file of the task full-screen (`viewer.go`, read from
-disk; `table.go` lays out delimited text). `rowPadding` varies the blank next to the borders by
+disk; `table.go` lays out delimited text). `s` shows the task's step and tool in their CWL files (`source.go`;
+`internal/source` finds them with line numbers, a counterpart of
+`fleur.source`: keep the two in step, also with `fleur.remote`'s cache layout).
+`rowPadding` varies the blank next to the borders by
 row so Bubble Tea never uses scroll regions, which Windows Terminal botches.
 Estimates are `internal/state/eta.go`, the same
 calculation as `fleur.log/step-etas`: change both together. `cd tui && go test

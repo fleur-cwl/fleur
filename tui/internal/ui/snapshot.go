@@ -21,7 +21,7 @@ type SnapshotOptions struct {
 	Query         string    // search
 	Tab           string    // detail pane tab ("" = by the task's status)
 	ConfirmCancel bool      // show the cancel prompt
-	View          string    // open this file of the selected task (by name; "?" = the list)
+	View          string    // open this file of the selected task (by name; "?" = the list; "step" or "tool" = its CWL)
 	Light         bool      // the theme for a light background
 }
 
@@ -66,9 +66,21 @@ func Snapshot(run fleur.Run, st *state.State, o SnapshotOptions) string {
 	}
 	if t := m.selected(); t != nil && o.View != "" {
 		var cmd tea.Cmd
-		m, cmd = m.viewFiles(t)
-		next, _ := m.update(cmd())
+		source := o.View == "step" || o.View == "tool"
+		if source {
+			m, cmd = m.viewSource(t)
+		} else {
+			m, cmd = m.viewFiles(t)
+		}
+		next, cmd := m.update(cmd())
 		m = next.(Model)
+		if source && cmd != nil {
+			next, _ = m.update(cmd())
+			if m = next.(Model); o.View == "tool" && len(m.view.src.places) > 1 {
+				next, _ = m.update(m.view.showPlace(1)())
+				m = next.(Model)
+			}
+		}
 		for _, f := range m.view.files {
 			if f.name == o.View {
 				next, _ := m.update(m.view.open(f.path)())
