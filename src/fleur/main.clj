@@ -23,6 +23,7 @@
             [clojure.tools.cli :as cli]
             [clojure.data.json :as json]
             [clj-yaml.core :as yaml]
+            [fleur.clean :as clean]
             [fleur.config :as config]
             [fleur.history :as history]
             [fleur.inputs :as inputs]
@@ -483,7 +484,7 @@
             [options late-errors] (with-late-options options (:fleur-args first-pass))
             _ (when (seq late-errors) (exit-error! 2 (str/join "\n" late-errors)))
             options (cond-> (merge options *rerun-files*)
-                            *detached* (assoc :quiet true :no-progress true))
+                      *detached* (assoc :quiet true :no-progress true))
             _ (cond
                 (:help? first-pass)
                 (do (println (inputs/help-text doc cwl-file (if (fleur?) "fleur run" *command*))) (System/exit 0))
@@ -582,6 +583,55 @@
          [nil "--raw" ""]]
         past-run-options))
 
+(def ^:private clean-options
+  (into [[nil "--older-than AGE" ""
+          :parse-fn config/parse-duration :validate [some? "expected an age such as 30d or 12h"]]
+         [nil "--keep N" "" :parse-fn parse-long :validate [#(and % (<= 0 %)) "expected a number of runs"]]
+         [nil "--results" ""]
+         ["-n" "--dry-run" ""]
+         ["-y" "--yes" ""]]
+        past-run-options))
+
+(defn- confirmed?
+  "Ask a yes/no question; no input at all is a no."
+  [question]
+  (print question "[y/N] ")
+  (flush)
+  (boolean (some->> (read-line) str/trim (re-matches #"(?i)y(es)?"))))
+
+(defn- clean!
+  "`fleur clean [RUN ...] [options]`: show what it would delete, ask, and delete
+   it. Returns the exit status."
+  [args]
+  (let [{:keys [options arguments errors]} (cli/parse-opts args clean-options)
+        _ (when errors (throw (ex-info (str/join "\n" errors) {})))
+        workdir (cli-workdir options (effective-config options))
+        opts {:refs arguments :older-than (:older-than options) :keep-last (:keep options)
+              :results? (:results options)}
+        p (clean/plan workdir opts)]
+    (println (clean/describe p))
+    (cond
+      (not (or (seq arguments) (:older-than options) (:keep options)))
+      (do (println "\nTo clean, name runs, or use --older-than or --keep.") 0)
+
+      (empty? (:delete p)) 0
+      (:dry-run options) (do (println "\nNothing has been deleted (--dry-run).") 0)
+
+      (not (or (:yes options) (do (println) (confirmed? "Delete them?"))))
+      (do (println "Nothing has been deleted.") 1)
+
+      :else
+      (let [{:keys [deleted kept failed]} (clean/clean! workdir p opts)]
+        (println (str "Deleted " (clean/dirs deleted) "."))
+        (when (pos? kept)
+          (println (str "Kept " (clean/dirs kept) " that a run started using meanwhile.")))
+        (when (seq failed)
+          (binding [*out* *err*]
+            (println (str *command* ": could not delete " (clean/dirs (count failed)) ":"))
+            (doseq [[dir message] (take 10 failed)] (println (str "  " dir ": " message)))
+            (when (> (count failed) 10) (println (str "  and " (- (count failed) 10) " more")))))
+        (if (seq failed) 1 0)))))
+
 (def ^:private inputs-options
   [[nil "--template" ""]
    [nil "--samplesheet INPUT" ""]
@@ -619,6 +669,7 @@
                      "version" ["--version"]
                      "rerun" (rerun-command args)
                      "inputs" (inputs-command args)
+                     "clean" (System/exit (clean! args))
                      "report" (let [[options run] (subcommand-opts args report-options)]
                                 (write-report! (cli-workdir options (effective-config options)) run (:output options))
                                 nil)

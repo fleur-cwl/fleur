@@ -33,8 +33,9 @@
 
    All writes are atomic (write a temp file in the same directory, then rename),
    so concurrent runs sharing a work directory never see torn files. The layout
-   keeps everything belonging to one run under `runs/<run-id>/`, so pruning old
-   runs (a later `fleur clean`) is a matter of deleting directories."
+   keeps everything belonging to one run under `runs/<run-id>/`. `fleur clean`
+   (`fleur.clean`) deletes a run's task directories, not this record, and adds
+   `:cleaned <epoch ms>` to it."
   (:require [clojure.edn :as edn]
             [clojure.data.json :as json]
             [clojure.java.io :as io]

@@ -91,7 +91,7 @@ The codebase is organized into these namespaces:
   line, cache mode, resumed-from, task counts, error) plus the run's cache
   index; `find-run` resolves `--resume` refs (last run / name / id / unique id
   prefix). All writes are atomic (temp file + rename); one directory per run
-  so a later `fleur clean` can prune runs.
+  `fleur clean` keeps the records, marking them `:cleaned`.
 - `fleur.events`: a run's lifecycle as an event stream and its live state as
   a value. Every `fleur.log` event is also recorded (`record!`) into the
   current run's sink (`*sink*`, bound by `fleur.engine/with-run`, conveyed by
@@ -137,6 +137,14 @@ The codebase is organized into these namespaces:
   loads nothing from the network, and inserts text from the run only as text
   nodes. Written after success and failure alike; a problem writing it is a
   warning.
+- `fleur.clean`: `fleur clean` (`docs/resume.md`). `plan` works out which task
+  dirs of the chosen runs nothing else needs: every dir a run not chosen
+  mentions anywhere in its record is kept (found by the `<hh>/<30 hex>` pattern,
+  so a moved work dir works), as are dirs holding any run's results (unless
+  `:results?`), following symlinks. Runs still `:running` (or killed) are chosen
+  only by name. `clean!` drops cache index entries first, works out again what
+  is in use, then deletes. If a run's record ever refers to task dirs in a new
+  way, make sure `run-use` sees it.
 - `fleur.trace`: a run's tasks as TSV in the format of Nextflow's trace file
   (`docs/report.md`; `fleur trace [RUN] [-o FILE] [--raw]`, CLI `--trace FILE`,
   with `--run RUN` for a past run; `api/trace!`). `columns` are Nextflow's 14
@@ -398,13 +406,13 @@ concurrency starts (`fleur.engine/with-run` does this) — concurrent
 links only, never a real file.
 
 ### The `fleur` command (`bin/fleur`)
-The command the docs use: `fleur run|watch|runs|rerun|report|trace|inputs|version`.
+The command the docs use: `fleur run|watch|runs|rerun|report|trace|clean|inputs|version`.
 A bash dispatcher with no logic beyond finding programs and printing help.
 `watch`/`runs` exec `fleur-tui` (`-l` for `runs`; found beside the script, in
 `target/`, or on the PATH), which starts at once; the others exec
 `bin/cwl-runner --fleur-command=CMD args...`. `fleur.main/subcommand!` turns
 those into `cwl-runner` command lines (`rerun-command`, `inputs-command`) or,
-for `report` and `trace`, does them. The subcommand is an argument, not an environment
+for `report`, `trace` and `clean`, does them. The subcommand is an argument, not an environment
 variable, so that a `cwl-runner` started inside a task does not inherit it; it
 is not part of the recorded `:command-line`. `*command*` is the name used in
 messages. `cwl-runner` keeps its own behaviour for other CWL tools and
@@ -415,7 +423,7 @@ outlives the view and its terminal; the JVM names the run in FILE
 (`*detached*`, `announce!`), and its output, quiet, goes to the run's
 `run.log`, printed when the view closes after the run has ended. If the run
 never starts, its output is printed and its exit status returned. In such a
-view `ctrl+c` asks (cancel, or leave it running). Still to do: `fleur clean`.
+view `ctrl+c` asks (cancel, or leave it running).
 
 ### Run feedback / logging (`fleur.log`, Telemere)
 Runs emit structured feedback through `fleur.log` (built on Telemere). Two
