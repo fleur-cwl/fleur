@@ -73,6 +73,31 @@ fleur run --cache deep --resume workflow.cwl job.yml
 
 ## Free up space
 
-There's no clean-up command yet. Deleting the work directory is safe once you
-have your outputs in `--outdir`, but the runs in it can't be resumed or
-inspected afterwards.
+Every task's files stay in the work directory until you delete them.
+`fleur clean` does that for the runs you choose:
+
+```bash
+fleur clean                     # list the runs and their sizes
+fleur clean --older-than 30d    # runs that ended over 30 days ago
+fleur clean --keep 5            # all but the last five
+fleur clean brave_curie         # one run
+```
+
+It shows what it would delete and how much space that frees, then asks. Use
+`--dry-run` to only look, or `--yes` in a script.
+
+Some files are kept:
+
+- **Tasks that other runs use**, because a resumed run reused them or a run took
+  its input from them.
+- **Results that exist only in the work directory.** Add `--results` to delete
+  those too. Copies in an `--outdir` are never touched.
+- **Runs that may still be going**, and the runs they resumed from. A run that
+  was killed can look like one of these: name it to clean it. Make sure it
+  isn't still going on another machine, as Fleur can't check that.
+
+Fleur can't know about links to these files from elsewhere, or about runs in
+other work directories that use them.
+
+You can still list a cleaned run, and get its report and trace. If you rerun or
+resume it, the deleted tasks run again.

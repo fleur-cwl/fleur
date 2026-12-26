@@ -24,6 +24,7 @@ description, in YAML, that several runners can execute.
 | `-with-report`, `-with-timeline` | [`fleur report`](report.md) |
 | `-with-trace` | `--trace FILE`, or [`fleur trace`](report.md#a-table-of-the-tasks) afterwards |
 | `nextflow log` | `fleur runs`, or the [run picker](tui.md#looking-at-other-runs) |
+| `nextflow clean` | [`fleur clean`](resume.md#free-up-space) |
 | `work/ab/cdef…/.command.sh` | the same: [work directory](workdir.md) |
 
 ## What works differently

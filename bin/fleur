@@ -31,6 +31,7 @@ Usage: fleur <command> [...]
   rerun [RUN]                   run again, reusing what hasn't changed
   report [RUN]                  write an HTML report of a run
   trace [RUN]                   print a table of a run's tasks (TSV)
+  clean [RUN ...]               delete the files of old runs
   inputs <workflow.cwl>         show a workflow's inputs, or make a job file
 
   help <command>                show a command's options
@@ -100,6 +101,22 @@ run's name or id (default: the latest run).
   -w, --workdir DIR   the work directory (default: $FLEUR_WORKDIR, else ./work)
 EOF
       ;;
+    clean) cat <<'EOF'
+Usage: fleur clean [RUN ...] [options]
+
+Delete the task directories of old runs, after showing what that would delete
+and asking. Directories that other runs use, and those holding a run's results,
+are kept. Cleaned runs can still be listed and reported on; if you rerun one,
+its deleted tasks run again. Without options, list every run and its size.
+
+      --older-than AGE   runs that ended longer ago than AGE, such as 30d
+      --keep N           all runs but the last N
+      --results          also results that exist only in the work directory
+  -n, --dry-run          only show what would be deleted
+  -y, --yes              don't ask
+  -w, --workdir DIR      the work directory (default: $FLEUR_WORKDIR, else ./work)
+EOF
+      ;;
     inputs) cat <<'EOF'
 Usage: fleur inputs <workflow.cwl> [options]
 
@@ -162,7 +179,7 @@ case "$cmd" in
     runner version ;;
   help) if [[ $# -gt 0 ]]; then command_help "$1"; else usage; fi; exit ;;
   run) ;;                            # `--help` may be about a workflow's inputs
-  watch|runs|rerun|report|trace|inputs)
+  watch|runs|rerun|report|trace|clean|inputs)
     for a in "$@"; do
       case "$a" in -h|--help) command_help "$cmd"; exit ;; esac
     done ;;

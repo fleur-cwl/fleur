@@ -8,6 +8,7 @@
 | `fleur rerun [RUN]` | [run again](resume.md), reusing what hasn't changed |
 | `fleur report [RUN]` | write an [HTML report](report.md) of a run |
 | `fleur trace [RUN]` | print a [table of a run's tasks](report.md#a-table-of-the-tasks) |
+| `fleur clean [RUN ...]` | [delete old runs' files](resume.md#free-up-space) |
 | `fleur inputs WORKFLOW` | show a workflow's [inputs](inputs.md), or make a job file |
 | `fleur help COMMAND` | show a command's options |
 | `fleur version` | show the version |
@@ -127,6 +128,22 @@ It also takes the options of `fleur run`, but the run's own ones win.
 | `-o`, `--output FILE` | write the table to `FILE` (default: print it) |
 | `--raw` | plain numbers: times in milliseconds, sizes in bytes |
 | `-w`, `--workdir DIR` | the work directory |
+
+## `fleur clean`
+
+Name the runs to clean, or choose them by age or number. Without any of these,
+it lists every run and its size.
+
+| option | |
+|---|---|
+| `--older-than AGE` | runs that ended longer ago than `AGE`, such as `30d` or `12h` |
+| `--keep N` | all runs but the last `N`; with `--older-than`, a run must match both |
+| `--results` | also delete results that exist only in the work directory |
+| `-n`, `--dry-run` | only show what would be deleted |
+| `-y`, `--yes` | don't ask before deleting |
+| `-w`, `--workdir DIR` | the work directory |
+
+See [Free up space](resume.md#free-up-space) for what is kept.
 
 ## `fleur inputs`
 
