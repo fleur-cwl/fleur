@@ -28,6 +28,9 @@ go build -o fleur-tui .
 - **Files** are read through the control socket for a live run and from disk
   for a replay. The file listing always comes from disk (the socket is a Unix
   socket, so the work dir is on this machine).
+- **The file viewer** (`v`, `viewer.go`) reads from disk too, at most 4 MB, and
+  drops escape sequences and control characters. `table.go` guesses the
+  delimiter, the header and the numeric columns.
 - **Rerun** starts a detached `cwl-runner -w <workdir> --rerun <run>` in the
   directory the run was started in. Its output goes to `rerun-<time>.log` in
   the old run's directory, and the TUI switches to the new run once its socket
@@ -46,6 +49,7 @@ go build -o fleur-tui .
 ```
 main.go              flags, find the run, live (socket) or replay (events.jsonl)
 internal/ui/picker.go  the run picker (o)
+internal/ui/viewer.go  a task's files (v); table.go: CSV and TSV as tables
 internal/fleur       run discovery (.fleur/runs/*), events.jsonl, the socket client
 internal/state       folds events into the view's state (a mirror of fleur.events)
 internal/ui          the Bubble Tea model: Update (keys, events, clock) and View

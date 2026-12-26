@@ -64,6 +64,7 @@ search box. Hold shift while dragging to select text.
 | `f` | show all tasks, or only active, failed or finished ones |
 | `t` | group by step or by sample |
 | `1`–`6` | switch details tab |
+| `v` | open the task's files |
 | `q` | quit |
 
 ## Trace where a file came from
@@ -71,6 +72,27 @@ search box. Hold shift while dragging to select text.
 In the overview, an input made by another task has a link to it, `↳ from
 per_sample/1/trim (sample002)`, and an output links to the tasks that read it.
 Click to follow a link; `b` goes back.
+
+## Look at a file
+
+`v` lists the selected task's files: its outputs, its inputs, then the rest of
+its work directory. `enter` opens one. You can also click a file in the
+overview or the files tab.
+
+CSV and TSV files are shown as tables, also when gzipped (`.csv.gz`). The header
+and the first column stay in place while you scroll. Other files are shown as
+text, but `t` switches to a table if the lines have tabs or commas, as in VCF
+and BED files.
+
+| key | |
+|---|---|
+| `↑` `↓`, `PgUp` `PgDn`, `g` `G` | scroll |
+| `←` `→` | scroll sideways, a column at a time in a table |
+| `t` | switch between table and text |
+| `esc` | back |
+
+Only the first 4 MB of a file is read, and cells are cut at 40 characters: use
+`t` to see them in full.
 
 ## Cancel or rerun
 

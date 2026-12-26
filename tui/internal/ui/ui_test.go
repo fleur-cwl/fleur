@@ -382,7 +382,7 @@ func TestTraceLinks(t *testing.T) {
 	lines, start, _, links := m.detailView(m.selected(), l.inner, l.detailRows)
 	y := -1
 	for i := range lines {
-		if links[i] == "/w/trim" {
+		if links[i].task == "/w/trim" {
 			y = l.detailTop + 1 + i - start
 		}
 	}

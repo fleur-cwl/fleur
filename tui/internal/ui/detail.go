@@ -54,7 +54,15 @@ func (m Model) detailKey() string {
 }
 
 // fileMsg is the text read for a tab (key as detailKey).
-type fileMsg struct{ key, text, missing string }
+// `files` names the file on each line of a listing.
+type fileMsg struct {
+	key, text, missing string
+	files              []string
+}
+
+// target is what a click on a line of the detail pane opens: a task (by work
+// dir) or a file.
+type target struct{ task, file string }
 
 // loadDetail reads what the current tab shows: a work-dir file (through the
 // socket for a live run, from disk for a replay) or the work-dir listing.
@@ -105,7 +113,7 @@ func (m Model) loadDetail() tea.Cmd {
 // listing lists a task's work dir: its own files, then out/ (two levels).
 // The control socket is a Unix socket, so the work dir is on this machine.
 func listing(key, wd string) tea.Msg {
-	var lines []string
+	var lines, files []string
 	n := 0
 	err := filepath.WalkDir(wd, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == wd {
@@ -119,19 +127,20 @@ func listing(key, wd string) tea.Msg {
 		if n++; n > 500 {
 			return filepath.SkipAll
 		}
-		name, size := filepath.Base(rel), ""
+		name, size, file := filepath.Base(rel), "", p
 		if d.IsDir() {
-			name += "/"
+			name, file = name+"/", ""
 		} else if info, err := d.Info(); err == nil {
 			size = sizeStr(info.Size())
 		}
 		lines = append(lines, fmt.Sprintf("%-48s %8s", strings.Repeat("  ", depth)+name, size))
+		files = append(files, file)
 		return nil
 	})
 	if err != nil {
 		return fileMsg{key: key, missing: "(cannot list " + wd + ")"}
 	}
-	return fileMsg{key: key, text: strings.Join(lines, "\n")}
+	return fileMsg{key: key, text: strings.Join(lines, "\n"), files: files}
 }
 
 func sizeStr(b int64) string {
@@ -166,16 +175,16 @@ func (m Model) tabBar(t *state.Task) (string, []hit) {
 // overview is the selected task at a glance.
 //
 // Each input made by another task of the run links to it ("↳ from
-// per_sample/1/trim"), each output to its first reader; links maps a line
-// to the work dir of the task it opens.
-func (m Model) overview(t *state.Task, width int) (out []string, links map[int]string) {
-	links = map[int]string{}
+// per_sample/1/trim"), each output to its first reader, and each file opens
+// in the viewer; links maps a line to what it opens.
+func (m Model) overview(t *state.Task, width int) (out []string, links map[int]target) {
+	links = map[int]target{}
 	link := func(prefix string, to *state.Task, more int) {
 		v := dim.Render("↳ "+prefix+" ") + linkSty.Render(to.Name())
 		if more > 0 {
 			v += dim.Render(fmt.Sprintf(" +%d more", more))
 		}
-		links[len(out)] = to.Workdir
+		links[len(out)] = target{task: to.Workdir}
 		out = append(out, dim.Render(fmt.Sprintf("%-9s", ""))+truncANSI(v, max(10, width-9)))
 	}
 	const keyW = 9
@@ -262,11 +271,20 @@ func (m Model) overview(t *state.Task, width int) (out []string, links map[int]s
 			} else if f.Size > 0 {
 				size = sizeStr(f.Size)
 			}
+			if f.Class != "Directory" {
+				path = buttonSty.Render(path) // opens in the viewer
+			}
 			v := fmt.Sprintf("%-*s  %s  %s", pw, f.Param, dim.Render(fmt.Sprintf("%6s", size)), path)
+			from := len(out)
 			if i == 0 {
 				row(k, v)
 			} else {
 				row("", v)
+			}
+			if f.Class != "Directory" {
+				for l := from; l < len(out); l++ {
+					links[l] = target{file: f.Path}
+				}
 			}
 			if input {
 				if p := m.st.Producer(f.Path); p != nil && p != t {
@@ -337,7 +355,7 @@ func (m Model) detailPane(width, rows int) string {
 
 // detailView is the current tab's content as lines, the range shown in
 // `rows` lines, and the overview's links (by line).
-func (m Model) detailView(t *state.Task, width, rows int) (lines []string, start, end int, links map[int]string) {
+func (m Model) detailView(t *state.Task, width, rows int) (lines []string, start, end int, links map[int]target) {
 	tab := tabs[m.curTab(t)]
 	switch {
 	case tab.name == "overview":
@@ -356,7 +374,13 @@ func (m Model) detailView(t *state.Task, width, rows int) (lines []string, start
 	}
 	// wrap long lines (command lines, paths) rather than cut them
 	var wrapped []string
-	for _, l := range lines {
+	for i, l := range lines {
+		if tab.name == "files" && i < len(m.textFiles) && m.textFor == m.detailKey() {
+			if links == nil {
+				links = map[int]target{}
+			}
+			links[len(wrapped)] = target{file: m.textFiles[i]}
+		}
 		wrapped = append(wrapped, strings.Split(ansi.Hardwrap(l, width, true), "\n")...)
 	}
 	lines = wrapped
