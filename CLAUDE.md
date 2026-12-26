@@ -586,6 +586,7 @@ progress bars (`bar`). `v` or a click opens a file of the task full-screen (`vie
 disk; `table.go` lays out delimited text). `s` shows the task's step and tool in their CWL files (`source.go`;
 `internal/source` finds them with line numbers, a counterpart of
 `fleur.source`: keep the two in step, also with `fleur.remote`'s cache layout).
+`?` lists every key (`help.go`): a new key goes there and in `docs/tui.md`.
 `rowPadding` varies the blank next to the borders by
 row so Bubble Tea never uses scroll regions, which Windows Terminal botches.
 Estimates are `internal/state/eta.go`, the same

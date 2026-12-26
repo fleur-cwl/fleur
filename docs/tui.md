@@ -66,6 +66,7 @@ search box. Hold shift while dragging to select text.
 | `1`–`6` | switch details tab |
 | `v` | open the task's files |
 | `s` | show the CWL it comes from |
+| `?` | list all the keys |
 | `q` | quit |
 
 ## Trace where a file came from

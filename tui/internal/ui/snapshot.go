@@ -21,7 +21,7 @@ type SnapshotOptions struct {
 	Query         string    // search
 	Tab           string    // detail pane tab ("" = by the task's status)
 	ConfirmCancel bool      // show the cancel prompt
-	View          string    // open this file of the selected task (by name; "?" = the list; "step" or "tool" = its CWL)
+	View          string    // open this file of the selected task (by name; "?" = the list; "keys" = the help screen instead; "step" or "tool" = its CWL)
 	Light         bool      // the theme for a light background
 }
 
@@ -64,7 +64,7 @@ func Snapshot(run fleur.Run, st *state.State, o SnapshotOptions) string {
 			m.text, m.missing, m.textFor = msg.text, msg.missing, msg.key
 		}
 	}
-	if t := m.selected(); t != nil && o.View != "" {
+	if t := m.selected(); t != nil && o.View != "" && o.View != "keys" {
 		var cmd tea.Cmd
 		source := o.View == "step" || o.View == "tool"
 		if source {
@@ -89,6 +89,7 @@ func Snapshot(run fleur.Run, st *state.State, o SnapshotOptions) string {
 			}
 		}
 	}
+	m.help = o.View == "keys"
 	if o.ConfirmCancel {
 		m.confirm, m.status = "cancel", "cancel this run? (y/n)"
 	}

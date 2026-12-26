@@ -23,7 +23,8 @@ ls out               # what it had written
 
 [Work directory](workdir.md) lists the other files. In the
 [terminal view](tui.md) the failed task is already selected, with its standard
-error open.
+error open. Press `v` to [look at its files](tui.md#look-at-a-file), or `s` to
+see [its step and tool](tui.md#see-the-cwl-behind-a-task) in the CWL files.
 
 ## Run it again by hand
 

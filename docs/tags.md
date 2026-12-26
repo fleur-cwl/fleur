@@ -33,9 +33,6 @@ steps:
     out: [bam]
 ```
 
-Workflows that declare the earlier URI, `https://github.com/dfornika/fleur#`,
-keep working.
-
 - **On a step**, the expression sees the step's input object, as `when` does,
   and is evaluated per scatter job. Every task the step runs gets the tag,
   including all the tasks of a sub-workflow, unless an inner step has a tag

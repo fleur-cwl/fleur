@@ -342,10 +342,10 @@ func (m Model) viewerHelp() string {
 		if len(v.src.places) > 1 {
 			help += " · s step or tool"
 		}
-		return help + " · esc back · q quit"
+		return help + " · esc back · ? keys · q quit"
 	}
 	if v.path == "" {
-		return "↑/↓ select · enter or click open · esc back · q quit"
+		return "↑/↓ select · enter or click open · esc back · ? keys · q quit"
 	}
 	help := "↑/↓ PgUp/PgDn scroll · ←/→ sideways"
 	if v.doc != nil && v.doc.table != nil {
@@ -355,5 +355,5 @@ func (m Model) viewerHelp() string {
 			help += " · t as text"
 		}
 	}
-	return help + " · esc back · q quit"
+	return help + " · esc back · ? keys · q quit"
 }

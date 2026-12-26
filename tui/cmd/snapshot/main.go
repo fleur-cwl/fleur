@@ -9,7 +9,7 @@
 // failed, done); "open" unfolds every task group; "sample" groups tasks by
 // sample; QUERY is a search; TAB a detail pane tab; FILE opens
 // that file of the task in the viewer ("?" lists them, "step"
-// and "tool" are its CWL). All after MODE are
+// and "tool" are its CWL, "keys" is the help screen). All after MODE are
 // optional.
 package main
 
