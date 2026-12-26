@@ -42,7 +42,13 @@
 (deftest dispatch-unknown-class-test
   (testing "an unsupported class throws"
     (is (thrown? clojure.lang.ExceptionInfo
-                 (process/run {:class "Operation"} {})))))
+                 (process/run {:class "Nonsense"} {})))))
+
+(deftest abstract-operation-test
+  (testing "an Operation document says it is abstract"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                          #"This document is an abstract Operation"
+                          (process/run {:class "Operation"} {})))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; run-file: preprocess (cwljava by default) a CWL file, then run it

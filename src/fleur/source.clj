@@ -52,11 +52,13 @@
 (defn- resolve-ref
   "The location `ref` names when used in the document at `location`."
   [ref location]
-  (let [[base] (str/split location #"#" 2)]
+  (let [[base] (str/split location #"#" 2)
+        [ref-base frag] (str/split ref #"#" 2)]
     (cond
       (remote/remote? ref)          ref
       (str/starts-with? ref "#")    (str base ref)
-      (str/starts-with? ref "file:") (str (files/file-of ref))
+      (str/starts-with? ref "file:") (cond-> (str (files/file-of ref-base))
+                                       frag (str "#" frag))
       (remote/remote? base)         (str (.resolve (URI. base) ^String ref))
       (.isAbsolute (io/file ref))   ref
       :else (str (.normalize (.toPath (io/file (.getParentFile (io/file base)) ref)))))))
@@ -69,6 +71,30 @@
     (cond
       (map? r)    (assoc at :process r :inline? true)
       (string? r) (process-at (resolve-ref r (:location at)) workdir))))
+
+(defn abstract-steps
+  "The paths (`\"sub/align\"`) of the steps of `workflow` that are certain to
+   reach an abstract `Operation`, sub-workflows included. `location` is the
+   document's path, for relative references. Left out: anything under a step
+   with a `when` (it may be skipped), and references that can't be read here
+   (a URL not downloaded yet, say)."
+  [workflow location workdir]
+  (letfn [(walk [at path seen]
+            (let [steps (get-in at [:process :steps])]
+              (mapcat (fn [[id step]]
+                        (when (and (map? step) (nil? (:when step)))
+                          (let [target (try (run-target step at workdir)
+                                            (catch Exception _ nil))
+                                path (conj path (short-id id))
+                                loc (when-not (:inline? target) (:location target))]
+                            (case (some-> target :process :class name)
+                              "Operation" [(str/join "/" path)]
+                              "Workflow"  (when-not (contains? seen loc)
+                                            (walk (dissoc target :inline?) path
+                                                  (cond-> seen loc (conj loc))))
+                              nil))))
+                      (if (map? steps) steps (map (juxt :id identity) steps)))))]
+    (vec (walk {:location (str location) :process workflow} [] #{}))))
 
 (defn find-source
   "The source of the step or tool at `path` (a task or step path; scatter

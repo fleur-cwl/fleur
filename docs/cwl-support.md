@@ -18,7 +18,9 @@ suite.
 
 ## What isn't
 
-- The abstract `Operation` process class.
+- Running an abstract `Operation`, a step with no tool behind it. Fleur loads
+  workflows that contain them, but stops before running anything and names the
+  abstract steps. A step with a `when` is fine as long as it's skipped.
 - `dockerFile`, `dockerLoad` and `dockerImport`. See [Containers](containers.md#limits).
 - Comparing file formats through an ontology: a subclass of the declared
   `format` isn't recognised as matching.

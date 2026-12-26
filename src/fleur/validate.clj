@@ -320,6 +320,18 @@
         (conj! errs "pickValue requires cwlVersion v1.2"))
       (distinct (persistent! errs)))))
 
+(defn fail-abstract!
+  "Throw the error for running an abstract `Operation`: `steps` are the paths
+   of the steps that are one (none: the document itself)."
+  [steps]
+  (fail! (str (case (count steps)
+                0 "This document is an abstract Operation: it has"
+                1 (str "Step '" (first steps) "' is an abstract Operation: it has")
+                (str "Steps " (str/join ", " (map #(str "'" % "'") steps))
+                     " are abstract Operations: they have"))
+              " no tool to run. Use a CommandLineTool, ExpressionTool or Workflow instead.")
+         {:class "Operation" :steps (vec steps)}))
+
 (defn- read-yaml [f]
   (yaml/parse-string (slurp f) :keywords true))
 

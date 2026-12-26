@@ -20,6 +20,7 @@
             [fleur.preprocess :as pre]
             [fleur.remote :as remote]
             [fleur.process :as process]
+            [fleur.source :as source]
             [fleur.staging :as stg]
             [fleur.types :as types]
             [fleur.validate :as validate]))
@@ -577,6 +578,12 @@
   [workflow provided-inputs {:keys [basedir job-basedir] :as opts}]
   (let [basedir (or basedir (System/getProperty "user.dir"))
         job-basedir (or job-basedir basedir)
+        ;; an abstract step can't run: say so before any task does (nested
+        ;; workflows were covered by the top-level check)
+        _ (when-not (:fleur/nested? opts)
+            (when-let [steps (seq (source/abstract-steps workflow (io/file basedir "document")
+                                                         (:workdir opts)))]
+              (validate/fail-abstract! steps)))
         inputs (id-map (:inputs workflow))
         [steps outputs] (canonicalize-sources (normalize-steps (:steps workflow))
                                               (id-map (:outputs workflow)))

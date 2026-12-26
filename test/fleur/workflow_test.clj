@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [clj-yaml.core :as yaml]
             [ubergraph.alg :as alg]
+            [fleur.process :as process]
             [fleur.workflow :as wf]))
 
 ;;; ---------------------------------------------------------------------------
@@ -516,3 +517,79 @@
         (is (= (env "step") (get-in t [:requirements :EnvVarRequirement])))
         (is (nil? (get-in t [:hints :EnvVarRequirement])))
         (is (= {:coresMin 2} (get-in t [:hints :ResourceRequirement])))))))
+
+;;; ---------------------------------------------------------------------------
+;;; Abstract steps (class Operation)
+;;; ---------------------------------------------------------------------------
+
+(def ^:private abstract-op
+  {:class "Operation" :inputs {:n {:type "int"}} :outputs {:out {:type "int"}}})
+
+(defn- before-abstract
+  "A workflow whose step `first` touches `marker`, then runs `step`."
+  [marker step]
+  {:class "Workflow"
+   :inputs {:n {:type "int"} :go {:type "boolean" :default false}}
+   :outputs {:out {:type ["null" "int"] :outputSource "last/out"}}
+   :steps {:first {:in {} :out [:out]
+                   :run {:class "CommandLineTool"
+                         :baseCommand ["touch" (str marker)]
+                         :inputs {}
+                         :outputs {:out {:type "int" :outputBinding {:outputEval "$(runtime.exitCode)"}}}}}
+           :last (merge {:in {:n {:source "first/out"} :go {:source "go"}} :out [:out]} step)}})
+
+(defn- temp-dir []
+  (.toFile (java.nio.file.Files/createTempDirectory
+            "fleur-abstract" (make-array java.nio.file.attribute.FileAttribute 0))))
+
+(deftest abstract-step-test
+  (let [dir (temp-dir)
+        marker (io/file dir "ran")
+        sub {:class "Workflow"
+             :inputs {:n {:type "int"}}
+             :outputs {:out {:type "int" :outputSource "op/out"}}
+             :steps {:op {:in {:n {:source "n"}} :out [:out] :run abstract-op}}}
+        run (fn [step inputs]
+              (wf/run (before-abstract marker step) (merge {:n 1} inputs)
+                {:basedir (str dir) :workdir (str (io/file dir "work"))}))
+        message (fn [step inputs]
+                  (try (run step inputs) nil
+                       (catch clojure.lang.ExceptionInfo e
+                         (is (= :validation (:fleur/error (ex-data e))))
+                         (ex-message e))))]
+    (spit (io/file dir "op.cwl")
+          "cwlVersion: v1.2\nclass: Operation\ninputs: {n: int}\noutputs: {out: int}\n")
+    (spit (io/file dir "sub.cwl")
+          (str "cwlVersion: v1.2\nclass: Workflow\ninputs: {n: int}\n"
+               "outputs: {out: {type: int, outputSource: op/out}}\n"
+               "steps:\n  - {id: op, run: op.cwl, in: {n: n}, out: [out]}\n"))
+    (testing "an abstract step fails the run before any task starts"
+      (doseq [[process path] [[abstract-op "last"] ["op.cwl" "last"]
+                              [sub "last/op"] ["sub.cwl" "last/op"]]]
+        (is (str/starts-with? (str (message {:run process} {}))
+                              (str "Step '" path "' is an abstract Operation"))))
+      (is (not (.exists marker))))
+    (testing "with a `when`, only if the step is reached"
+      (is (= {:out nil} (:boundOutputs (run {:run abstract-op :when "$(inputs.go)"} {}))))
+      (is (.exists marker))
+      (doseq [[process path] [[abstract-op "last"] ["sub.cwl" "last/op"]]]
+        (is (str/starts-with? (str (message {:run process :when "$(inputs.go)"} {:go true}))
+                              (str "Step '" path "' is an abstract Operation")))))))
+
+(deftest abstract-step-in-graph-test
+  (testing "references into a $graph document name the right process"
+    (let [f (io/file (temp-dir) "graph.cwl")]
+      (spit f (str "cwlVersion: v1.2\n$graph:\n"
+                   "- {id: op, class: Operation, inputs: {n: int}, outputs: {out: int}}\n"
+                   "- id: sub\n  class: Workflow\n  inputs: {n: int}\n"
+                   "  outputs: {out: {type: int, outputSource: s/out}}\n"
+                   "  steps: {s: {run: '#op', in: {n: n}, out: [out]}}\n"
+                   "- id: main\n  class: Workflow\n  inputs: {n: int}\n"
+                   "  requirements: {SubworkflowFeatureRequirement: {}}\n"
+                   "  outputs: {out: {type: int, outputSource: b/out}}\n"
+                   "  steps:\n"
+                   "    a: {run: '#op', in: {n: n}, out: [out]}\n"
+                   "    b: {run: '#sub', in: {n: a/out}, out: [out]}\n"))
+      (is (= #{"a" "b/s"}
+             (try (process/run-file (str f) {:n 1} {:basedir (.getParent f)}) nil
+                  (catch clojure.lang.ExceptionInfo e (set (:steps (ex-data e))))))))))
