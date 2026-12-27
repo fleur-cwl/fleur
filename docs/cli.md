@@ -138,6 +138,7 @@ Experimental: see [Export to a database](export.md).
 |---|---|
 | `--db FILE` | the database, made if it isn't there (default: `fleur.db`) |
 | `--all` | every run in the work directory |
+| `--tables FILE` | which outputs are [results](export.md#add-the-results) to load (default: `WORKFLOW.export.yml` beside the workflow, if it is there) |
 | `-w`, `--workdir DIR` | the work directory |
 
 ## `fleur clean`

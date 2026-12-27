@@ -2,12 +2,13 @@
 
 !!! warning "Experimental"
     The tables may change in any release, or `fleur export` may be removed. The
-    database is a copy, so nothing is lost: you can always make it again from the
-    runs in the work directory.
+    database can be made again from the runs, as long as you keep the work
+    directory.
 
 `fleur export` writes runs to a [SQLite](https://sqlite.org/) database, so that
 you can ask questions about many runs together: which runs used this file? Which
-task made this result, with which container?
+task made this result, with which container? With a [mapping file](#add-the-results),
+it holds the workflow's results too.
 
 ```bash
 fleur export                       # the latest run
@@ -17,11 +18,61 @@ fleur export --all --db lab.db     # every run in the work directory
 
 The database is `fleur.db` unless you choose another with `--db`. It is made if
 it isn't there, and otherwise added to, also from other work directories.
-Exporting a run again replaces what was there about it, so nothing is
+Exporting a run again updates what was there about it, so nothing is
 duplicated. Runs that failed or are still going can be exported too.
 
 Export runs before you [clean](resume.md#free-up-space) them: the command and
 container of a task are read from its directory.
+
+## Add the results
+
+Fleur can't know which of a workflow's outputs are tables of results, or what is
+in them. You say so in a file beside the workflow, named after it:
+`typing.export.yml` for `typing.cwl`.
+
+```yaml title="typing.export.yml"
+tables:
+  isolate:                 # the table in the database
+    output: summary        # the workflow's output: a CSV or TSV file, or several
+    key: [sample]
+    missing: [NA, "-"]
+    columns:
+      sample: text
+      sequence_type: text
+      gc_percent: real
+      bases: {type: integer, from: length}
+```
+
+| Setting | |
+|---|---|
+| `output` | the workflow output to load. Its files need a header; all but those ending in `.csv` are read as tab-separated |
+| `columns` | the columns to load, each `text`, `integer` or `real`. With `from`, the file has it under another name. Others are left out |
+| `key` | optional: the columns that together identify a row within a run. Empty or repeated keys are an error |
+| `missing` | optional: what stands for no value, besides an empty cell. These become `NULL` |
+
+Then export runs as before:
+
+```text
+$ fleur export
+Exported brave_curie to /home/me/fleur.db
+  isolate: 2 rows
+```
+
+To keep the file elsewhere, or for a workflow that isn't yours, give it with
+`--tables FILE`.
+
+Different workflows can load into the same table, and a new version of a
+workflow can add columns to it: rows without a column have `NULL` there. Only
+the type of a column can't change. If a column comes to mean something else, give
+it another name.
+
+**Only a run's own results are loaded.** An output file that was changed since the
+run isn't used. If a later run overwrote it, the copy in the work directory is
+read instead.
+
+If the results of a run can't be loaded, `fleur export` says why, and its exit
+status is 1. The rest of the run is exported, and results that the database
+already had of it stay.
 
 ## Ask it something
 
@@ -58,6 +109,15 @@ FROM made_by JOIN task t USING (run_id, task_no) JOIN run r USING (run_id)
 ORDER BY r.started_at, t.task_no;
 ```
 
+The results of a sample over time, and the version of the workflow that each is
+from (with the `isolate` table above):
+
+```sql
+SELECT r.started_at, r.workflow_commit, r.workflow_modified, i.sequence_type
+FROM isolate i JOIN run r USING (run_id)
+WHERE i.sample = 'sampleA' ORDER BY r.started_at;
+```
+
 What does each step usually need?
 
 ```sql
@@ -70,10 +130,14 @@ FROM task WHERE status = 'succeeded' GROUP BY step;
 
 | Table | One row for each |
 |---|---|
-| `run` | run: its status, times, document, command line, inputs and outputs |
+| `run` | run: its status, times, document, command line, inputs and outputs, and the versions of Fleur and the workflow |
 | `run_file` | file that a run was given, or gave as a final output |
 | `task` | task, and each attempt at one: its step, tag, status, command, container, times, and the CPU and memory it used |
 | `task_file` | file that a task read or made |
+| `result_load` | results table that a run was loaded into, with its number of rows |
+
+Each results table also has `run_id`, `file_position` (the output file: the
+`position` of its row in `run_file`) and `row_no`.
 
 Two views connect them:
 
@@ -88,6 +152,11 @@ know:
 - Times are UTC. Command lines, inputs and outputs are JSON, which SQLite's
   [JSON functions](https://sqlite.org/json1.html) can read:
   `json_extract(inputs, '$.samples[0].id')`.
+- `workflow_hash` is the same for two runs if all the workflow's local files were:
+  the CWL, and the scripts it refers to. Containers and URLs count as they are
+  written, so use fixed versions. If the workflow is in git, `workflow_commit`
+  is its commit, and `workflow_modified` is 1 if its files differed from that.
+  Runs of Fleur 0.4.1 and older don't have these.
 - A task reused by `--resume` is `cached`, and has no times of its own. It has
   the same `workdir` as the task it reuses.
 - Files that Fleur made have a checksum. A run's inputs don't, unless you ran it

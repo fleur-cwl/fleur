@@ -1,14 +1,14 @@
 (ns fleur.export
   "EXPERIMENTAL: the provenance of runs as a SQLite database, to query many
    runs together (`docs/export.md`): the runs, their tasks, and the files each
-   was given and made. The schema, with a comment per column, is
-   `resources/fleur/export.sql`.
+   was given and made, and with a mapping file its results (`fleur.results`).
+   The schema, with a comment per column, is `resources/fleur/export.sql`.
 
    This only reads what finished (or going) runs have recorded, and nothing
-   else in Fleur depends on it. A run is replaced whole each time it is
-   exported, so exporting it again brings it up to date. The database can always
-   be made again from the runs, so there are no migrations: one with another
-   `schema-version` is refused."
+   else in Fleur depends on it. A run is replaced each time it is exported, so
+   exporting it again brings it up to date; only its results stay as they were
+   if they can't be read (any more). There are no migrations: a database with
+   another `schema-version` is refused."
   (:require [clojure.data.json :as json]
             [clojure.java.io :as io]
             [clojure.set :as set]
@@ -17,6 +17,7 @@
             [fleur.history :as hist]
             [fleur.location :as loc]
             [fleur.report :as report]
+            [fleur.results :as results]
             [fleur.workdir :as wd])
   (:import [java.io File]
            [java.sql Connection PreparedStatement SQLException]
@@ -25,7 +26,7 @@
            [java.util Properties]
            [org.sqlite JDBC]))
 
-(def schema-version "SQLite's `user_version`: increase it with every change to `export.sql`." 1)
+(def schema-version "SQLite's `user_version`: increase it with every change to `export.sql`." 2)
 
 (def ^:private application-id
   "SQLite's `application_id`, which tells our databases from others (\"flur\")."
@@ -47,20 +48,22 @@
 (defn- file-name [path] (some-> path io/file .getName))
 
 (defn- files-in
-  "The File and Directory objects in the value map `values`, as [param object],
-   with their secondaryFiles."
+  "The File and Directory objects in the value map `values`, as [param object
+   secondary?], with their secondaryFiles."
   [values]
-  (letfn [(walk [param v]
+  (letfn [(walk [param secondary? v]
             (cond
               (and (map? v) (#{"File" "Directory"} (:class v)))
-              (cons [param v] (mapcat #(walk param %) (:secondaryFiles v)))
-              (map? v) (mapcat #(walk param %) (vals v))
-              (sequential? v) (mapcat #(walk param %) v)))]
-    (mapcat (fn [[k v]] (walk (name k) v)) values)))
+              (cons [param v secondary?] (mapcat #(walk param true %) (:secondaryFiles v)))
+              (map? v) (mapcat #(walk param secondary? %) (vals v))
+              (sequential? v) (mapcat #(walk param secondary? %) v)))]
+    (mapcat (fn [[k v]] (walk (name k) false v)) values)))
+
+(defn- object-ref [v] (or (loc/object-path v) (:location v)))
 
 (defn- run-files [run-id direction values]
   (map-indexed (fn [i [param v]]
-                 (let [path (or (loc/object-path v) (:location v))]
+                 (let [path (object-ref v)]
                    {:run_id run-id :direction direction :position (inc i) :param param
                     :class (:class v) :path path :name (or (:basename v) (file-name path))
                     :size (:size v) :checksum (:checksum v)}))
@@ -117,12 +120,32 @@
      :cache_key (:cache-key t)
      :workdir (:workdir t)}))
 
+(defn- run-results
+  "The results of a run that has the output object `outputs`, as
+   `{:tables [{:name :output :columns :rows}]}` (`fleur.results`), or
+   `{:problem message}` if they can't be read; nil if there are none to export:
+   it has no outputs, or the workflow no mapping (`mapping`, else the file
+   beside `document`)."
+  [outputs tasks document mapping]
+  (when-let [file (when outputs (or mapping (let [f (results/mapping-file document)] (when (some-> f .isFile) f))))]
+    (try
+      (let [files (keep-indexed (fn [i [param v secondary?]]
+                                  (when (and (= "File" (:class v)) (not secondary?))
+                                    {:position (inc i) :param param :path (object-ref v) :checksum (:checksum v)}))
+                                (files-in outputs))
+            made (group-by :checksum (mapcat :outputs tasks))
+            copies (fn [checksum] (when checksum (map :path (made checksum))))]
+        {:tables (vec (for [t (:tables (results/read-mapping file))]
+                        (assoc t :rows (results/load-rows t files copies (map name (keys outputs))))))})
+      (catch Exception e {:problem (ex-message e)}))))
+
 (defn- read-json [^File f]
   (when (.exists f) (json/read-str (slurp f) :key-fn keyword)))
 
 (defn run-rows
-  "The rows of run `rec` (from `fleur.history`) of `workdir`, by table."
-  [workdir rec]
+  "The rows of run `rec` (from `fleur.history`) of `workdir`, by table, and its
+   `:results` (`run-results`)."
+  [workdir rec mapping]
   (let [id (:run-id rec)
         ev (hist/events-file workdir id)
         _ (when-not (.exists ev)
@@ -146,6 +169,10 @@
             :container_engine (text (:container-engine run))
             :cache_mode (text (or (:cache-mode run) (:cache-mode rec)))
             :resumed_from (get-in rec [:resumed-from :run-id])
+            :fleur_version (:fleur-version rec)
+            :workflow_hash (get-in rec [:definition :hash])
+            :workflow_commit (get-in rec [:definition :commit])
+            :workflow_modified (some-> (get-in rec [:definition :modified?]) {true 1 false 0})
             :started_at (utc (or (:start run) (:start rec)))
             :ended_at (utc (or (:end run) (:end rec)))
             :inputs (to-json inputs)
@@ -155,7 +182,8 @@
      :task_file (mapcat (fn [[n t spec]]
                           (concat (task-files id n "input" (:inputs t) (host-files spec))
                                   (task-files id n "output" (:outputs t) {})))
-                        tasks)}))
+                        tasks)
+     :results (run-results (:outputs run) (map second tasks) (:document rec) mapping)}))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The database
@@ -167,15 +195,100 @@
 (defn- query-long [^Connection c ^String sql]
   (with-open [s (.createStatement c), r (.executeQuery s sql)] (.next r) (.getLong r 1)))
 
-(defn- insert! [^Connection c table rows]
-  (when-let [columns (keys (first rows))]
+(defn- query-strings [^Connection c ^String sql & args]
+  (with-open [s (.prepareStatement c sql)]
+    (doseq [[i a] (map-indexed vector args)] (.setString s (int (inc i)) a))
+    (with-open [r (.executeQuery s)]
+      (loop [xs []] (if (.next r) (recur (conj xs (.getString r 1))) xs)))))
+
+(defn- quoted [column] (str "\"" column "\""))
+
+(defn- insert!
+  "Insert `rows`, each the values of `columns`. `more` ends the statement."
+  [^Connection c table columns rows & [more]]
+  (when (seq rows)
     (with-open [^PreparedStatement s
-                (.prepareStatement c (str "INSERT INTO " (name table) " (" (str/join ", " (map name columns))
-                                          ") VALUES (" (str/join ", " (repeat (count columns) "?")) ")"))]
+                (.prepareStatement c (str "INSERT INTO " (quoted table) " (" (str/join ", " (map quoted columns))
+                                          ") VALUES (" (str/join ", " (repeat (count columns) "?")) ")" more))]
       (doseq [row rows]
-        (doseq [[i k] (map-indexed vector columns)] (.setObject s (int (inc i)) (get row k)))
+        (doseq [[i v] (map-indexed vector row)] (.setObject s (int (inc i)) v))
         (.addBatch s))
       (.executeBatch s))))
+
+(defn- insert-maps! [c table rows & [more]]
+  (when-let [columns (keys (first rows))]
+    (insert! c (name table) (map name columns) (map (apply juxt columns) rows) more)))
+
+(defn- delete-run! [^Connection c table run-id]
+  (with-open [s (.prepareStatement c (str "DELETE FROM " (quoted table) " WHERE run_id = ?"))]
+    (.setString s 1 run-id)
+    (.executeUpdate s)))
+
+(defn- write-run!
+  "Replace what the database has about a run, but for its results."
+  [c {[run] :run :as rows}]
+  (doseq [table ["run_file" "task"]] (delete-run! c table (:run_id run))) ; task_file goes with task
+  ;; not deleted, as its results would be too
+  (insert-maps! c :run [run]
+                (str " ON CONFLICT (run_id) DO UPDATE SET "
+                     (str/join ", " (for [k (map name (keys run))] (str k " = excluded." k)))))
+  (doseq [table [:run_file :task :task_file]] (insert-maps! c table (get rows table))))
+
+;;; ---------------------------------------------------------------------------
+;;; Results: tables that workflows name
+;;; ---------------------------------------------------------------------------
+
+(defn- table-columns
+  "{lower-case column [name type]} of a table; empty if there is none."
+  [c table]
+  (zipmap (query-strings c "SELECT lower(name) FROM pragma_table_info(?)" table)
+          (map vector
+               (query-strings c "SELECT name FROM pragma_table_info(?)" table)
+               (query-strings c "SELECT lower(type) FROM pragma_table_info(?)" table))))
+
+(defn- conflict
+  "Why the results `table` can't go into this database, or nil."
+  [c {:keys [name columns]}]
+  (if (and (seq (query-strings c "SELECT name FROM sqlite_master WHERE name = ? COLLATE NOCASE" name))
+           (empty? (query-strings c "SELECT name FROM result_table WHERE name = ?" name)))
+    (str "the database has something else called " name "; give the table another name")
+    (let [there (table-columns c name)]
+      (some (fn [{col :name type :type}]
+              (when-let [[_ t] (there (str/lower-case col))]
+                (when (not= t type)
+                  (str name "." col " is " t " in the database, not " type
+                       "; give the column or the table another name"))))
+            columns))))
+
+(defn- ensure-table!
+  "Create the results `table`, or add the columns it doesn't have yet: other
+   workflows, or other versions of this one, may write to it too."
+  [c {:keys [name columns]}]
+  (let [definition (fn [{:keys [name type]}] (str (quoted name) " " (str/upper-case type)))
+        there (table-columns c name)]
+    (if (empty? there)
+      (do (execute! c (str "CREATE TABLE " (quoted name) " (\n"
+                           "  run_id TEXT NOT NULL REFERENCES run ON DELETE CASCADE,\n"
+                           "  file_position INTEGER NOT NULL,\n  row_no INTEGER NOT NULL,\n"
+                           (apply str (map #(str "  " (definition %) ",\n") columns))
+                           "  PRIMARY KEY (run_id, file_position, row_no)\n)"))
+          (insert! c "result_table" ["name"] [[name]]))
+      (doseq [col columns :when (not (there (str/lower-case (:name col))))]
+        (execute! c (str "ALTER TABLE " (quoted name) " ADD COLUMN " (definition col)))))))
+
+(defn- write-results!
+  "Replace a run's results with `tables`."
+  [c run-id tables]
+  (doseq [t (query-strings c "SELECT table_name FROM result_load WHERE run_id = ?" run-id)] (delete-run! c t run-id))
+  (delete-run! c "result_load" run-id)
+  (doseq [{:keys [name output columns rows] :as t} tables]
+    (ensure-table! c t)
+    (insert! c name (into ["run_id" "file_position" "row_no"] (map :name) columns) (map #(cons run-id %) rows))
+    (insert! c "result_load" ["run_id" "table_name" "output" "rows"] [[run-id name output (count rows)]])))
+
+;;; ---------------------------------------------------------------------------
+;;; Exporting
+;;; ---------------------------------------------------------------------------
 
 (defn- prepare!
   "Create the tables in an empty database, or check that it is one of ours."
@@ -204,24 +317,33 @@
 
 (defn export!
   "Write the runs `recs` (records from `fleur.history`) of `workdir` to the
-   SQLite database `file`, made if it isn't there. All of them are written or,
-   if something is wrong, none. Returns the file's absolute path."
-  [workdir recs file]
+   SQLite database `file`, made if it isn't there: all of them or, if something
+   is wrong, none. Only a problem with a run's results doesn't stop it: what the
+   database had of them stays.
+
+   `:mapping` is the file that says which outputs are results; without it, the
+   one beside each run's workflow, if there is one. Returns
+   `{:file path :rows {results-table n} :problems [[run-name message] ...]}`."
+  [workdir recs file & {:keys [mapping]}]
   (let [file (.getAbsoluteFile (io/file file))
         path (.getPath file)
         ;; first, so that a problem reading a run leaves no empty database
-        runs (mapv #(run-rows workdir %) recs)]
+        runs (mapv #(run-rows workdir % mapping) recs)]
     (io/make-parents file)
     (try
       (with-open [c (open path)]
         (.setAutoCommit c false)
         (prepare! c path)
-        (doseq [rows runs]
-          (with-open [s (.prepareStatement c "DELETE FROM run WHERE run_id = ?")]
-            (.setString s 1 (:run_id (first (:run rows))))
-            (.executeUpdate s))
-          (doseq [table [:run :run_file :task :task_file]] (insert! c table (get rows table))))
-        (.commit c))
+        (let [done (reduce
+                    (fn [done {[{id :run_id run-name :name}] :run {:keys [tables problem]} :results :as rows}]
+                      (write-run! c rows)
+                      (if-let [p (or problem (some #(conflict c %) tables))]
+                        (update done :problems conj [run-name p])
+                        (do (when tables (write-results! c id tables))
+                            (reduce #(update-in %1 [:rows (:name %2)] (fnil + 0) (count (:rows %2))) done tables))))
+                    {:file path :rows {} :problems []}
+                    runs)]
+          (.commit c)
+          done))
       (catch SQLException e
-        (throw (ex-info (str "could not write " path ": " (ex-message e)) {:file path} e))))
-    path))
+        (throw (ex-info (str "could not write " path ": " (ex-message e)) {:file path} e))))))
