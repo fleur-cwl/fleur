@@ -79,6 +79,7 @@ nav:
       - Resume and rerun: resume.md
       - Watching a run: tui.md
       - Run reports: report.md
+      - Export to a database: export.md
       - Containers: containers.md
       - SLURM clusters: slurm.md
       - Task tags: tags.md

@@ -8,6 +8,7 @@
 | `fleur rerun [RUN]` | [run again](resume.md), reusing what hasn't changed |
 | `fleur report [RUN]` | write an [HTML report](report.md) of a run |
 | `fleur trace [RUN]` | print a [table of a run's tasks](report.md#a-table-of-the-tasks) |
+| `fleur export [RUN ...]` | write runs to a [SQLite database](export.md) (experimental) |
 | `fleur clean [RUN ...]` | [delete old runs' files](resume.md#free-up-space) |
 | `fleur inputs WORKFLOW` | show a workflow's [inputs](inputs.md), or make a job file |
 | `fleur help COMMAND` | show a command's options |
@@ -127,6 +128,16 @@ It also takes the options of `fleur run`, but the run's own ones win.
 |---|---|
 | `-o`, `--output FILE` | write the table to `FILE` (default: print it) |
 | `--raw` | plain numbers: times in milliseconds, sizes in bytes |
+| `-w`, `--workdir DIR` | the work directory |
+
+## `fleur export`
+
+Experimental: see [Export to a database](export.md).
+
+| option | |
+|---|---|
+| `--db FILE` | the database, made if it isn't there (default: `fleur.db`) |
+| `--all` | every run in the work directory |
 | `-w`, `--workdir DIR` | the work directory |
 
 ## `fleur clean`

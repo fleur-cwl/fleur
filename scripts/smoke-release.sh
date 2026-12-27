@@ -33,5 +33,7 @@ expect succeeded "$(fleur runs)"
 fleur report -o r.html
 [[ -s r.html ]]
 expect COMPLETED "$(fleur trace)"
+fleur export --db runs.db > /dev/null
+[[ -s runs.db ]]
 expect min_secs "$(fleur inputs "$tmp/fleur/workflows/demo/demo.cwl")"
 echo "smoke: ok"
