@@ -6,6 +6,7 @@
             [fleur.command-line-tool :as clt]
             [fleur.engine :as engine]
             [fleur.expression-tool :as et]
+            [fleur.location :as loc]
             [fleur.preprocess :as pre]
             [fleur.staging :as stg]
             [fleur.types :as types]
@@ -129,6 +130,7 @@
 (defn run-loaded
   "Run a process from `load-document` against `provided-inputs`."
   [doc provided-inputs opts]
+  (loc/check-readable! provided-inputs)
   (run doc
        ;; job File formats may use the document's $namespaces prefixes
        (-> (stg/expand-formats provided-inputs (:fleur/namespaces doc))

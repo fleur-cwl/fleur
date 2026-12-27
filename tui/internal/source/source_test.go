@@ -47,7 +47,7 @@ func find(t *testing.T, doc, steps, workdir string) Source {
 func TestFind(t *testing.T) {
 	d := t.TempDir()
 	tool := put(t, d+"/tools/a b.cwl", "class: CommandLineTool\n")
-	put(t, d+"/sub.cwl", "class: Workflow\nsteps:\n  - id: two\n    run: tools/a b.cwl\n\n  - id: three\n    run: x.cwl\n")
+	put(t, d+"/sub.cwl", "class: Workflow\nsteps:\n  - id: two\n    run: tools/a%20b.cwl\n\n  - id: three\n    run: x.cwl\n")
 	one := "  one:\n    # what it does\n    run: tools/a b.cwl\n\n    in: {}"
 	inline := "    run:\n      class: ExpressionTool\n      expression: |\n        ${ return 1; }"
 	wf := put(t, d+"/wf.cwl", "class: Workflow\nsteps:\n"+one+"\n\n  # about sub\n  sub: {run: sub.cwl}\n  inline:\n"+inline+
@@ -61,7 +61,7 @@ func TestFind(t *testing.T) {
 		t.Errorf("its tool: %+v", s.Tool)
 	}
 	s = find(t, wf, "sub/two", d)
-	if got := text(t, s.Step); got != "  - id: two\n    run: tools/a b.cwl" || s.Tool.File != tool {
+	if got := text(t, s.Step); got != "  - id: two\n    run: tools/a%20b.cwl" || s.Tool.File != tool {
 		t.Errorf("a step of a sub-workflow:\n%s\n%+v", got, s.Tool)
 	}
 	if s = find(t, wf, "inline", d); text(t, s.Tool) != inline || s.Tool.Name != "inline tool" {

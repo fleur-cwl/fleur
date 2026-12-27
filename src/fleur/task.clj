@@ -53,6 +53,7 @@
             [fleur.engine :as engine]
             [fleur.executor :as ex]
             [fleur.expression :as expr]
+            [fleur.location :as loc]
             [fleur.log :as log]
             [fleur.runtime :as rt]
             [fleur.staging :as stg]
@@ -79,9 +80,6 @@
     (keyword? v)    (key-str v)
     :else           v))
 
-(defn- strip-file-uri [p]
-  (str/replace-first (str p) #"^file://" ""))
-
 (defn file-identity
   "Replace each File/Directory in `v` by its identity for hashing.
 
@@ -96,7 +94,7 @@
    (cond
      (stg/file-object? v)
      (let [p (or (:path v) (:location v))
-           f (when p (io/file (strip-file-uri p)))
+           f (some-> (loc/object-path v) io/file)
            deep? (= mode :deep)]
        (cond-> {:class (:class v) :basename (:basename v)}
          (not deep?)             (assoc :path p)
@@ -124,8 +122,8 @@
   ([values] (file-manifest values :standard))
   ([values mode]
    (letfn [(entry [param v]
-             (let [p (some-> (or (:path v) (:location v)) strip-file-uri)
-                   f (when (and p (not (str/starts-with? p "_:"))) (io/file p))]
+             (let [p (or (loc/object-path v) (:location v))
+                   f (when (and p (loc/local? p) (not (str/starts-with? p "_:"))) (io/file p))]
                (cond-> {:param (name param) :class (:class v)}
                  p                     (assoc :path p)
                  (and f (.isFile f))   (assoc :size (.length f) :mtime (.lastModified f))

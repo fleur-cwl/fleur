@@ -168,6 +168,12 @@ func cacheFile(workdir, u string) string {
 // resolve is the location that `ref` names in the document at `loc`.
 func resolve(ref, loc string) (string, error) {
 	base, _, _ := strings.Cut(loc, "#")
+	unescape := func(s string) string { // my%20tool.cwl names "my tool.cwl"
+		if p, err := url.PathUnescape(s); err == nil {
+			return p
+		}
+		return s
+	}
 	switch {
 	case isURL(ref):
 		return ref, nil
@@ -193,9 +199,9 @@ func resolve(ref, loc string) (string, error) {
 		}
 		return b.ResolveReference(r).String(), nil
 	case filepath.IsAbs(ref):
-		return ref, nil
+		return unescape(ref), nil
 	}
-	return filepath.Join(filepath.Dir(base), ref), nil
+	return filepath.Join(filepath.Dir(base), unescape(ref)), nil
 }
 
 func deref(n *yaml.Node) *yaml.Node {

@@ -22,8 +22,15 @@ The codebase is organized into these namespaces:
 - `fleur.runtime`: Constructs the CWL `runtime` object (`outdir`, `tmpdir`,
   `cores`, `ram`, ...) exposed to expressions as `runtime.*`, honoring
   `ResourceRequirement`.
+- `fleur.location`: CWL locations (URIs) ↔ local paths, pure string functions:
+  `location->path`, `path->location`, `as-path` (a path or a URI),
+  `object-path` (of a File object), `run-ref->path`. Always use these rather
+  than strip `file://` by hand: escapes such as `%20` must be decoded. Only
+  local files can be read; `check-readable!` (in `process/run-loaded`) names
+  the inputs with other schemes (`s3://`) before a run starts, and
+  `location->path` throws for them (`{:fleur/error :location}`).
 - `fleur.staging`: Resolves input File/Directory paths to absolute locations
-  (decoding `file://`/percent-encoded locations, materializing File/Directory
+  (materializing File/Directory
   literals, populating CWL File metadata: `location`, `basename`, `dirname`,
   `nameroot`, `nameext`, `size`), stages inputs into the working directory,
   processes `InitialWorkDirRequirement`, and completes the final output object
@@ -492,7 +499,7 @@ clojure -X:test :nses '[fleur.command-line-tool-test]'
 Test files live in `test/`: `fleur.command-line-tool-test`,
 `fleur.expression-test`, `fleur.expression-tool-test`, `fleur.preprocess-test`,
 `fleur.process-test`, `fleur.workflow-test`, `fleur.runtime-test`,
-`fleur.staging-test`, `fleur.docker-test`, `fleur.cwljava-test`,
+`fleur.staging-test`, `fleur.location-test` (escapes, `s3://` errors, a workflow in a directory with spaces), `fleur.docker-test`, `fleur.cwljava-test`,
 `fleur.pipeline-test`, `fleur.log-test`, `fleur.validate-test`, `fleur.workdir-test`, `fleur.executor-test`
 (local executor: admission, clamping, cancel, time limit), `fleur.task-test`
 (hashing, work-dir layout, failure report, outdir publishing), `fleur.cache-test`

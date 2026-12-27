@@ -40,7 +40,7 @@ Values are parsed by declared type:
 
 | type | flag |
 |------|------|
-| `File`, `Directory` | a path, relative to the current directory (or a URL) |
+| `File`, `Directory` | a path, relative to the current directory. Files elsewhere, such as `s3://` or `https://`, have to be downloaded first |
 | `int`, `long`, `float`, `double` | a number; a bad value is an error naming the flag |
 | `boolean` | `--x` (true), `--no-x` (false), or `--x=false` |
 | `enum` | one of the symbols (with a did-you-mean on typos) |

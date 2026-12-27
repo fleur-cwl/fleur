@@ -41,7 +41,8 @@
             [clojure.java.io :as io]
             [clojure.pprint :as pp]
             [clojure.string :as str]
-            [clojure.walk :as walk])
+            [clojure.walk :as walk]
+            [fleur.location :as loc])
   (:import [java.io File]
            [java.nio.file Files StandardCopyOption FileAlreadyExistsException]
            [java.nio.file.attribute FileAttribute]))
@@ -203,7 +204,10 @@
                  (let [p (get m k)]
                    (if (and (string? p) (not (re-find #"^[A-Za-z][A-Za-z0-9+.-]*:" p))
                             (not (.isAbsolute (io/file p))))
-                     (assoc m k (.getPath (.getCanonicalFile (io/file base p))))
+                     (let [abs #(.getPath (.getCanonicalFile (io/file base %)))]
+                       (assoc m k (if (= "location" (name k))
+                                    (loc/path->location (abs (loc/location->path p)))
+                                    (abs p))))
                      m)))
                x
                [:path :location "path" "location"])

@@ -11,6 +11,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [fleur.expression :as expr]
+            [fleur.location :as loc]
             [fleur.runtime :as rt])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -28,38 +29,6 @@
       [(subs basename 0 i) (subs basename i)]
       [basename ""])))
 
-(defn- percent-decode
-  "Decode %XX escapes (UTF-8) in a URI path, leaving `+` alone."
-  [^String s]
-  (if (str/includes? s "%")
-    (try (java.net.URLDecoder/decode (str/replace s "+" "%2B") "UTF-8")
-         (catch Exception _ s))
-    s))
-
-(defn location->path
-  "A local filesystem path for a CWL `location`. A location is a URI: `file://`
-   URIs (and the `file:/x` form) become their path, and a relative location
-   is percent-decoded (`A%3AB` -> `A:B`)."
-  [s]
-  (cond
-    (not (string? s)) s
-    (.startsWith ^String s "file:")
-    (try (.getPath (java.net.URI. s))
-         (catch Exception _
-           (percent-decode (str/replace s #"^file:(//)?" ""))))
-    :else (percent-decode s)))
-
-(defn- strip-file-uri
-  "A path string with any `file:` URI prefix decoded away."
-  [s]
-  (if (and (string? s) (.startsWith ^String s "file:")) (location->path s) s))
-
-(defn path->location
-  "A `file://` URI for an absolute local path (percent-encoding characters
-   that are not legal in a URI path, such as spaces and `#`)."
-  [path]
-  (str "file://" (.getRawPath (java.net.URI. "file" nil (str path) nil))))
-
 (defn sha1-checksum
   "CWL checksum string (`sha1$<hex>`) of a file's contents."
   [path]
@@ -76,7 +45,7 @@
 (defn- absolutize
   "Absolute path string for `p`, resolved against `base` when `p` is relative."
   [base p]
-  (let [p (strip-file-uri p)
+  (let [p (loc/as-path p)
         f (io/file p)]
     (str (.normalize (.toPath (.getAbsoluteFile (if (.isAbsolute f) f (io/file base p))))))))
 
@@ -157,7 +126,7 @@
                        (or (contains? obj :contents) (contains? obj :listing)))
                 (materialize-literal! base-dir obj)
                 obj)
-          p (or (:path obj) (some-> (:location obj) location->path))
+          p (or (:path obj) (some-> (:location obj) loc/location->path))
           abs (when p (absolutize base-dir p))
           f (when abs (io/file abs))
           ;; an explicit basename (e.g. a File renamed by an expression, or a
@@ -168,7 +137,7 @@
           [nr ne] (if bn (split-ext bn) [nil ""])]
       (cond-> obj
         abs                     (assoc :path abs
-                                       :location (path->location abs)
+                                       :location (loc/path->location abs)
                                        :basename bn
                                        :dirname (some-> (.getParent f) str))
         (= "File" (:class obj)) (assoc :nameroot nr :nameext ne)
@@ -347,7 +316,7 @@
                                       {:path (:path o)})))
                     (link! dest (io/file (:path o)))
                     (assoc o :path (.getPath dest)
-                           :location (path->location (.getPath dest))
+                           :location (loc/path->location (.getPath dest))
                            :dirname (str dir)))
                   o))]
     (cond-> (place obj)
@@ -551,7 +520,7 @@
       (file-object? v)
       (let [p (get path-map (:path v))]
         (cond-> v
-          p (assoc :path p :location (path->location p)
+          p (assoc :path p :location (loc/path->location p)
                    :dirname (.getParent (io/file p)))
           (:secondaryFiles v) (update :secondaryFiles #(mapv (fn [x] (remap-paths x path-map)) %))
           (:listing v) (update :listing #(mapv (fn [x] (remap-paths x path-map)) %))))
@@ -570,10 +539,10 @@
        (sort-by #(.getName ^java.io.File %))
        (mapv (fn [^java.io.File c]
                (if (.isDirectory c)
-                 {:class "Directory" :location (path->location (.getPath c))
+                 {:class "Directory" :location (loc/path->location (.getPath c))
                   :path (.getPath c) :basename (.getName c)
                   :listing (dir-listing (.getPath c))}
-                 {:class "File" :location (path->location (.getPath c))
+                 {:class "File" :location (loc/path->location (.getPath c))
                   :path (.getPath c) :basename (.getName c)
                   :size (.length c) :checksum (sha1-checksum (.getPath c))})))))
 
@@ -583,12 +552,12 @@
    `listing` (cwltool semantics). File `contents` are dropped, as cwltool does
    when relocating outputs. Recurses into `secondaryFiles`/`listing`."
   [obj]
-  (let [p (or (:path obj) (location->path (:location obj)))
+  (let [p (loc/object-path obj)
         f (when (and (string? p) (not (str/starts-with? p "_:"))) (io/file p))
         exists? (and f (.exists f))
         obj (cond-> obj
               exists? (assoc :path (.getPath f)
-                             :location (path->location (.getPath f)))
+                             :location (loc/path->location (.getPath f)))
               (and exists? (nil? (:basename obj))) (assoc :basename (.getName f)))]
     (case (:class obj)
       "File"

@@ -4,6 +4,7 @@
             [clojure.java.io :as io]
             [clojure.data.json :as json]
             [fleur.expression :as expr]
+            [fleur.location :as loc]
             [fleur.log :as log]
             [fleur.runtime :as rt]
             [fleur.staging :as stg]
@@ -76,7 +77,7 @@
   [v]
   (cond
     (and (map? v) (#{"File" "Directory"} (some-> (:class v) name)))
-    (str (or (:path v) (stg/location->path (:location v))))
+    (str (or (loc/object-path v) (:location v)))
     (number? v) (format-number v)
     :else       (str v)))
 
@@ -548,8 +549,8 @@
         i (.lastIndexOf bn ".")
         [nr ne] (if (pos? i) [(subs bn 0 i) (subs bn i)] [bn ""])]
     (if (.isDirectory f)
-      {:class "Directory" :location (stg/path->location path) :path path :basename bn}
-      {:class "File" :location (stg/path->location path) :path path :basename bn
+      {:class "Directory" :location (loc/path->location path) :path path :basename bn}
+      {:class "File" :location (loc/path->location path) :path path :basename bn
        :nameroot nr :nameext ne
        :size (.length f) :checksum (stg/sha1-checksum path)})))
 
@@ -604,7 +605,7 @@
                      :else
                      (let [p (if (string? item)
                                (str prefix item)
-                               (or (:path item) (stg/location->path (:location item))))
+                               (or (:path item) (loc/location->path (:location item))))
                            p (if (.isAbsolute (io/file p)) p (str prefix p))
                            f (io/file p)]
                        (cond
@@ -728,7 +729,7 @@
    relative `location`/`path` against `outdir` and translate a container path
    (under `container-outdir`) back to the host outdir."
   [outdir container-outdir obj]
-  (let [p (or (:path obj) (stg/location->path (:location obj)))
+  (let [p (loc/object-path obj)
         p (cond
             (nil? p) nil
             (and container-outdir (or (= p container-outdir)
@@ -737,7 +738,7 @@
             (.isAbsolute (io/file p)) p
             :else (str (io/file outdir p)))]
     (cond-> obj
-      p (assoc :path p :location (stg/path->location p))
+      p (assoc :path p :location (loc/path->location p))
       (:secondaryFiles obj) (update :secondaryFiles
                                     #(mapv (partial revmap-file outdir container-outdir) %))
       (:listing obj) (update :listing #(mapv (partial revmap-file outdir container-outdir) %)))))

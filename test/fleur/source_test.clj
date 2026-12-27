@@ -24,6 +24,10 @@
       (is (= {:class "ExpressionTool"} (:run (source/find-source wf ["inline"] d)))))
     (testing "a tool run on its own"
       (is (= {:run a} (source/find-source a [] d))))
+    (testing "a reference is a URI: it may have escapes"
+      (let [t (put! d "my tool.cwl" "class: CommandLineTool\n")
+            w (put! d "esc.cwl" "class: Workflow\nsteps:\n  one: {run: my%20tool.cwl}\n")]
+        (is (= t (:run (source/find-source w ["one"] d))))))
     (testing "an edited file is read again"
       (put! d "tools/b.cwl" "class: CommandLineTool\n")
       (put! d "wf.cwl" "class: Workflow\nsteps:\n  one: {run: tools/b.cwl}\n")

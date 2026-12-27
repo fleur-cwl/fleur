@@ -9,7 +9,8 @@
             [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [fleur.inputs :as in])
+            [fleur.inputs :as in]
+            [fleur.location :as loc])
   (:import [java.io File InputStream]
            [java.util.zip GZIPInputStream]))
 
@@ -25,10 +26,7 @@
   "The File for a path or `file://` URI."
   ^File [path]
   (let [s (str path)]
-    (if (str/starts-with? s "file:")
-      (try (io/file (java.net.URI. s))
-           (catch Exception _ (io/file (str/replace-first s #"^file://" ""))))
-      (io/file s))))
+    (io/file (if (loc/local? s) (loc/as-path s) s))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Text

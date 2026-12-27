@@ -283,6 +283,20 @@ example (the variant-calling workflow over several samples).
 ## Phase 5 (stretch): AWS Batch
 - S3 staging layer (inputs/outputs as `s3://` URIs), Batch job definitions and
   queues, a wrapper that stages in/out on the worker, and spot-retry handling.
+- Alternatively a shared file system that Batch jobs can mount (EFS, or S3
+  Files, which shows a bucket as one), with Fleur running in the same network:
+  then no S3 layer is needed at first. Not tried yet; Fleur needs symlinks and
+  renames to work there.
+
+Groundwork, in order:
+1. ✅ One place for file locations (`fleur.location`), and a clear error for
+   inputs that aren't local.
+2. A small storage protocol for task data (details, list, read, fetch, store),
+   used by `--resume`, output collection and `--outdir`, with a local
+   implementation and an in-memory one in the tests.
+3. With the Batch executor: staging as data (a task lists the files it needs; a
+   separate step puts them in place), and executors that say what they do
+   themselves, such as starting the container.
 
 ## Phase 6: Clojure-native — a pipeline run is a value you can hold
 

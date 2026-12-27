@@ -35,6 +35,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clj-yaml.core :as yaml]
+            [fleur.location :as loc]
             [fleur.types :as types]
             [fleur.validate :as validate])
   (:import (java.io File)
@@ -445,7 +446,7 @@
       (and (map? v) (#{"File" "Directory"} (some-> (get v "class" (:class v)) name)))
       (let [cls (name (get v "class" (:class v)))
             p (or (get v "path") (:path v) (get v "location") (:location v))
-            resolved (when p (file-value cls (str/replace (str p) #"^file://" "") bases))]
+            resolved (when p (file-value cls (if (loc/local? (str p)) (loc/as-path (str p)) (str p)) bases))]
         (merge (into {} (map (fn [[k x]] [(keyword (name k)) x])) v) resolved))
 
       (sequential? v)

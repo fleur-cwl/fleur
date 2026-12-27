@@ -1,6 +1,7 @@
 (ns fleur.staging-test
   (:require [clojure.test :refer [deftest testing is]]
             [clojure.java.io :as io]
+            [fleur.location :as loc]
             [fleur.staging :as stg])
   (:import [java.nio.file Files LinkOption]))
 
@@ -174,10 +175,10 @@
 
 (deftest location-test
   (testing "file URIs and relative locations are percent-decoded"
-    (is (= "/a b/c#d" (stg/location->path "file:///a%20b/c%23d")))
-    (is (= "A:Gln2Cys" (stg/location->path "A%3AGln2Cys"))))
+    (is (= "/a b/c#d" (loc/location->path "file:///a%20b/c%23d")))
+    (is (= "A:Gln2Cys" (loc/location->path "A%3AGln2Cys"))))
   (testing "paths become file:// URIs with unsafe characters escaped"
-    (is (= "file:///tmp/a%20b/c%23d" (stg/path->location "/tmp/a b/c#d")))))
+    (is (= "file:///tmp/a%20b/c%23d" (loc/path->location "/tmp/a b/c#d")))))
 
 (deftest file-literal-test
   (testing "a File literal (contents, no location) is materialized"

@@ -22,6 +22,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [fleur.expression :as expr]
+            [fleur.location :as loc]
             [fleur.types :as types]))
 
 (defn- fail! [msg data]
@@ -366,8 +367,8 @@
                     (let [run (:run s)]
                       (cond
                         (map? run) (check-doc run version file)
-                        (and (string? run) (not (str/starts-with? run "#")))
-                        (let [p (-> run (str/replace #"^file://" "") (str/split #"#" 2) first)]
+                        (and (string? run) (loc/local? run) (not (str/starts-with? run "#")))
+                        (let [p (loc/location->path (first (loc/split-fragment run)))]
                           (check-file (if (.isAbsolute (io/file p)) p (io/file (.getParentFile ^java.io.File file) p))
                                       version))))))))]
       (check-file f nil)
