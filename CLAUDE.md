@@ -109,7 +109,8 @@ The codebase is organized into these namespaces:
 - `fleur.history`: persistent run history under `<workdir>/.fleur/`:
   `runs/<run-id>/run.edn` (run id = session id, generated `adjective_scientist`
   name claimed atomically under `names/`, status, start/end, document, command
-  line, cache mode, resumed-from, task counts, error) plus the run's cache
+  line, `:fleur-version`, `:definition` (`fleur.source/definition`), cache mode,
+  resumed-from, task counts, error) plus the run's cache
   index; `find-run` resolves `--resume` refs (last run / name / id / unique id
   prefix). All writes are atomic (temp file + rename); one directory per run
   `fleur clean` keeps the records, marking them `:cleaned`.
@@ -185,7 +186,9 @@ The codebase is organized into these namespaces:
   binaries described, directories as navigable maps.
 - `fleur.source`: `find-source`, where a step/task path is defined: walks the
   raw YAML on disk now (steps as map or list, `$graph`, inline tools, URLs via
-  the `fleur.remote` copy); nil when it cannot tell.
+  the `fleur.remote` copy); nil when it cannot tell. `definition`: which version
+  of a workflow a document is now, as a hash over all the local files it refers
+  to (CWL, scripts that are inputs' defaults, `$include`) and its git commit.
 - `fleur.protocol` / `fleur.server`: the run control protocol (see
   `docs/protocol.md`). JSON-RPC 2.0, one JSON object per line, over a Unix
   socket per run (`.fleur/runs/<id>/control.sock`, or `$TMPDIR/fleur-<id>.sock`

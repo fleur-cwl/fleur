@@ -18,12 +18,12 @@
 
    Validation failures are `ex-info`s with `{:fleur/error :validation}` in
    their data."
-  (:require [clj-yaml.core :as yaml]
-            [clojure.java.io :as io]
+  (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [fleur.expression :as expr]
             [fleur.location :as loc]
-            [fleur.types :as types]))
+            [fleur.types :as types]
+            [fleur.yaml :as cwl]))
 
 (defn- fail! [msg data]
   (throw (ex-info msg (assoc data :fleur/error :validation))))
@@ -333,9 +333,6 @@
               " no tool to run. Use a CommandLineTool, ExpressionTool or Workflow instead.")
          {:class "Operation" :steps (vec steps)}))
 
-(defn- read-yaml [f]
-  (yaml/parse-string (slurp f) :keywords true))
-
 (defn check-versions!
   "Read the CWL document at `f` (raw YAML) and throw a validation error if it,
    or a process it references through `run:` (files or inline, recursively;
@@ -348,7 +345,7 @@
               (let [file (.getCanonicalFile (io/file path))]
                 (when (and (.isFile file) (not (contains? @seen (.getPath file))))
                   (swap! seen conj (.getPath file))
-                  (when-let [doc (try (read-yaml file) (catch Exception _ nil))]
+                  (when-let [doc (try (cwl/parse-cwl (slurp file)) (catch Exception _ nil))]
                     (let [version (some-> (:cwlVersion doc) str)]
                       (if (map? doc)
                         (if (sequential? (:$graph doc))

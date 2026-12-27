@@ -5,10 +5,14 @@
    referenced by URL come from the copy the run downloaded (`fleur.remote`)."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
-            [fleur.files :as files]
+            [fleur.cache :as cache]
             [fleur.location :as loc]
-            [fleur.remote :as remote])
-  (:import [java.net URI]))
+            [fleur.remote :as remote]
+            [fleur.yaml :as cwl])
+  (:import [java.io File]
+           [java.net URI]
+           [java.security MessageDigest]
+           [java.util.concurrent TimeUnit]))
 
 (def ^:private parsed
   ;; path -> [mtime value]: a view of many tasks reads the same few files
@@ -20,7 +24,7 @@
         [t v] (get @parsed path)]
     (if (and t (= t stamp))
       v
-      (let [[v] (when (.isFile f) (files/data f))]
+      (let [v (when (.isFile f) (try (cwl/parse-cwl (slurp f)) (catch Exception _ nil)))]
         (swap! parsed #(assoc (if (< (count %) 200) % {}) path [stamp v]))
         v))))
 
@@ -125,4 +129,98 @@
                 (with-meta (cond-> {:workflow (:location at) :step step}
                              target (assoc :run (if (:inline? target) (:process target) (:location target))))
                   {:run-file (:file target) :workflow-file (:file at)})))))))
+    (catch Exception _ nil)))
+
+;;; ---------------------------------------------------------------------------
+;;; Which version of a workflow
+;;; ---------------------------------------------------------------------------
+
+(def ^:private max-hashed-bytes
+  "Larger files (a reference genome as a default, say) count by their size."
+  (* 16 1024 1024))
+
+(defn- references
+  "What the parsed CWL `doc` refers to, as [kind reference]: `:cwl` for other
+   CWL files (to be followed), `:file` for files used as they are (a script
+   that is an input's default, `$include`)."
+  [doc]
+  (let [static? #(and (string? %) (not (re-find #"\$[({]" %)))]
+    (mapcat (fn [m]
+              (concat
+               (for [k [:run :$import :$mixin] :let [v (k m)] :when (static? v)] [:cwl v])
+               (when (static? (:$include m)) [[:file (:$include m)]])
+               (when (#{"File" "Directory"} (:class m))
+                 (when-let [v (some #(when (static? %) %) [(:location m) (:path m)])] [[:file v]]))))
+            (filter map? (tree-seq coll? seq doc)))))
+
+(defn- regular-files [^File f]
+  (filter #(.isFile ^File %) (if (.isDirectory f) (file-seq f) [f])))
+
+(defn- definition-files
+  "The local files that make up the CWL document at `path`: itself and all that
+   it refers to, directly or not. A reference by URL is only text in the file
+   it is in. Throws if a CWL file can't be read, as some would be missing."
+  [path]
+  (loop [[[kind ^File f] & more] [[:cwl (io/file path)]] seen #{} found []]
+    (cond
+      (nil? f) found
+      (or (seen f) (not (.exists f))) (recur more seen found)
+      :else
+      (let [refs (when (and (= kind :cwl) (.isFile f))
+                   (for [[k ref] (references (or (read-cwl (.getPath f))
+                                                 (throw (ex-info (str "can't read " f) {}))))
+                         :when (not (str/starts-with? ref "#"))
+                         :let [to (try (resolve-ref ref (.getPath f)) (catch Exception _ nil))]
+                         :when (and to (loc/local? to))]
+                     [k (io/file (first (loc/split-fragment to)))]))]
+        (recur (concat more refs) (conj seen f) (into found (regular-files f)))))))
+
+(defn- sha256 [^String s]
+  (apply str (map #(format "%02x" (bit-and % 0xff))
+                  (.digest (MessageDigest/getInstance "SHA-256") (.getBytes s "UTF-8")))))
+
+(defn- git
+  "The output of a git command in `dir`; nil if it fails, is slow, or there is
+   no git."
+  [dir & args]
+  (try
+    (let [pb (doto (ProcessBuilder. ^java.util.List (into ["git" "-C" (str dir)] args))
+               (.redirectError java.lang.ProcessBuilder$Redirect/DISCARD))
+          _ (.put (.environment pb) "GIT_OPTIONAL_LOCKS" "0")
+          p (.start pb)
+          ;; on a virtual thread: a `future` would keep the JVM from exiting
+          out (promise)]
+      (Thread/startVirtualThread #(deliver out (try (slurp (.getInputStream p)) (catch Exception _ ""))))
+      (if (.waitFor p 5 TimeUnit/SECONDS)
+        (when (zero? (.exitValue p)) (str/trim @out))
+        (do (.destroyForcibly p) nil)))
+    (catch Exception _ nil)))
+
+(defn definition
+  "Which version of a workflow the CWL file `document` is now:
+
+     {:hash     \"…\"   ; SHA-256 over all its files (CWL, scripts, …) and their
+                       ; paths from the document: the same wherever they are
+      :files    12     ; how many those are
+      :commit   \"…\"   ; the git commit they are at, if they are in git
+      :modified? true} ; whether any of them differs from that commit
+
+   nil if the document can't be read. Images and URLs count as they are
+   written: a tag or a branch that moves goes unnoticed."
+  [document]
+  (try
+    (let [[path fragment] (loc/split-fragment (str document))
+          path (.getAbsoluteFile (io/file path))
+          dir (.getParentFile path)
+          files (sort-by str (distinct (map #(.normalize (.toPath ^File %)) (definition-files path))))
+          entry (fn [^java.nio.file.Path p]
+                  (let [f (.toFile p)]
+                    (str (.relativize (.normalize (.toPath dir)) p) "\t"
+                         (if (< max-hashed-bytes (.length f)) (str "size " (.length f)) (cache/content-hash f)))))
+          commit (when (seq files) (git dir "rev-parse" "HEAD"))
+          changes (when commit (apply git dir "status" "--porcelain" "--ignored" "--" (map str files)))]
+      (when (seq files)
+        (cond-> {:hash (sha256 (str/join "\n" (cond-> (vec (sort (map entry files))) fragment (conj (str "#" fragment)))))
+                 :files (count files)}
+          changes (assoc :commit commit :modified? (not= "" changes)))))
     (catch Exception _ nil)))
