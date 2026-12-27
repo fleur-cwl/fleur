@@ -16,6 +16,7 @@
             [fleur.command-line-tool :as clt]
             [fleur.engine :as engine]
             [fleur.expression :as expr]
+            [fleur.location :as loc]
             [fleur.log :as log]
             [fleur.preprocess :as pre]
             [fleur.remote :as remote]
@@ -286,14 +287,11 @@
   (select-keys job (keys (id-map (:inputs tool)))))
 
 (defn- run-ref->path
-  "Resolve a step `run` string reference to a filesystem path: strip a `file:`
-   URI scheme (cwljava resolves `run` to `file://` URIs), and resolve relative
+  "Resolve a step `run` string reference to a filesystem path: decode a
+   `file:` URI (cwljava resolves `run` to `file://` URIs), and resolve relative
    references against `basedir`."
   [run basedir]
-  (let [p (cond
-            (str/starts-with? run "file://") (subs run (count "file://"))
-            (str/starts-with? run "file:")   (subs run (count "file:"))
-            :else                            run)]
+  (let [p (loc/run-ref->path run)]
     (if (str/starts-with? p "/") p (str (io/file basedir p)))))
 
 (defonce ^:private preprocess-lock (Object.))

@@ -23,6 +23,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [fleur.history :as hist]
+            [fleur.location :as loc]
             [fleur.workdir :as wd])
   (:import [java.io File FileInputStream]
            [java.nio.file Files LinkOption]
@@ -108,9 +109,6 @@
 ;;; Output records
 ;;; ---------------------------------------------------------------------------
 
-(defn- strip-file-uri [s]
-  (if (and (string? s) (str/starts-with? s "file://")) (subs s (count "file://")) s))
-
 (defn- file-object? [v]
   (and (map? v) (contains? #{"File" "Directory"} (:class v))))
 
@@ -122,7 +120,7 @@
     (letfn [(walk [v]
               (cond
                 (file-object? v)
-                (do (when-let [p (or (:path v) (strip-file-uri (:location v)))]
+                (do (when-let [p (or (loc/object-path v) (:location v))]
                       (when-not (str/starts-with? (str p) "_:")
                         (conj! acc (str p))))
                     (run! walk (:secondaryFiles v))

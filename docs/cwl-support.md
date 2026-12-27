@@ -23,6 +23,9 @@ which lists every test.
   workflows that contain them, but stops before running anything and names the
   abstract steps. A step with a `when` is fine as long as it's skipped.
 - `dockerFile`, `dockerLoad` and `dockerImport`. See [Containers](containers.md#limits).
+- Input files that aren't on this machine, such as `s3://` or `https://`
+  locations. Download them first. (A [tool from a URL](#tools-from-a-url) is
+  fine.)
 - Comparing file formats through an ontology: a subclass of the declared
   `format` isn't recognised as matching.
 

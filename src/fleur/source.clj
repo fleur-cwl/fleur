@@ -6,6 +6,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [fleur.files :as files]
+            [fleur.location :as loc]
             [fleur.remote :as remote])
   (:import [java.net URI]))
 
@@ -52,16 +53,17 @@
 (defn- resolve-ref
   "The location `ref` names when used in the document at `location`."
   [ref location]
-  (let [[base] (str/split location #"#" 2)
-        [ref-base frag] (str/split ref #"#" 2)]
+  (let [[base] (loc/split-fragment location)
+        [ref-base frag] (loc/split-fragment ref)
+        ;; a reference is a URI: `my%20tool.cwl` names `my tool.cwl`
+        path #(cond-> (loc/location->path ref-base) frag (str "#" frag))]
     (cond
       (remote/remote? ref)          ref
       (str/starts-with? ref "#")    (str base ref)
-      (str/starts-with? ref "file:") (cond-> (str (files/file-of ref-base))
-                                       frag (str "#" frag))
+      (= "file" (loc/scheme ref))   (path)
       (remote/remote? base)         (str (.resolve (URI. base) ^String ref))
-      (.isAbsolute (io/file ref))   ref
-      :else (str (.normalize (.toPath (io/file (.getParentFile (io/file base)) ref)))))))
+      (.isAbsolute (io/file ref))   (path)
+      :else (str (.normalize (.toPath (io/file (.getParentFile (io/file base)) (path))))))))
 
 (defn- run-target
   "The process a step definition runs, as `process-at` returns it; an inline

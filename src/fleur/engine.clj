@@ -37,6 +37,7 @@
             [fleur.executor :as ex]
             [fleur.executor.local :as local]
             [fleur.history :as hist]
+            [fleur.location :as loc]
             [fleur.log :as log]
             [fleur.staging :as stg]
             [fleur.workdir :as wd])
@@ -157,12 +158,6 @@
 ;;; Publishing outputs into the outdir
 ;;; ---------------------------------------------------------------------------
 
-(defn- strip-file-uri [s]
-  (if (and (string? s) (str/starts-with? s "file://")) (subs s (count "file://")) s))
-
-(defn- source-path [obj]
-  (or (:path obj) (strip-file-uri (:location obj))))
-
 (defn- under? [^String path ^String dir]
   (and path dir (str/starts-with? path (str dir "/"))))
 
@@ -196,14 +191,14 @@
   [obj ^String src ^String dest]
   (let [move (fn [p] (if (= p src) dest (if (under? p src) (str dest (subs p (count src))) p)))
         fix (fn fix [o]
-              (let [p (source-path o)]
+              (let [p (loc/object-path o)]
                 (if-not p
                   o
                   (let [np (move p)]
                     (cond-> (assoc o :path np)
                       (:dirname o)  (assoc :dirname (.getParent (io/file np)))
-                      (:location o) (assoc :location (if (str/starts-with? (str (:location o)) "file://")
-                                                       (str "file://" np) np))
+                      (:location o) (assoc :location (if (loc/scheme (:location o))
+                                                       (loc/path->location np) np))
                       (:listing o) (update :listing #(mapv fix %)))))))]
     (fix obj)))
 
@@ -219,7 +214,7 @@
         used (atom {})                     ; dest path -> src path
         published (atom {})                ; src path -> dest path
         publish1 (fn [obj target-dir]
-                   (let [src (source-path obj)
+                   (let [src (loc/object-path obj)
                          dest (or (get @published src)
                                   (let [d (.getPath (io/file target-dir (or (:basename obj) (.getName (io/file src)))))]
                                     (copy-or-link! (io/file src) (io/file d) workdir)
@@ -227,11 +222,11 @@
                                     (swap! published assoc src d)
                                     d))]
                      (relocate obj src dest)))
-        publishable? (fn [obj] (when-let [p (source-path obj)] (.exists (io/file p))))
+        publishable? (fn [obj] (when-let [p (loc/object-path obj)] (.exists (io/file p))))
         group-dir (fn [members]
                     (first (for [dir (cons outdir (map #(str outdir "/" %) (iterate inc 2)))
                                  :when (every? (fn [m]
-                                                 (let [src (source-path m)
+                                                 (let [src (loc/object-path m)
                                                        d (.getPath (io/file dir (or (:basename m) (.getName (io/file src)))))]
                                                    (or (not (contains? @used d))
                                                        (= src (get @used d)))))

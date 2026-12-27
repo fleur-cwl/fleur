@@ -11,6 +11,7 @@
             [clojure.string :as str]
             [fleur.events :as events]
             [fleur.history :as hist]
+            [fleur.location :as loc]
             [fleur.log :as log])
   (:import [java.io File]))
 
@@ -119,8 +120,8 @@
   (letfn [(walk [k v]
             (cond
               (and (map? v) (#{"File" "Directory"} (:class v)))
-              (let [p (or (:path v) (:location v))]
-                (cons (compact {:output k :path (relative (some-> p (str/replace-first #"^file://" "")) workdir)
+              (let [p (or (loc/object-path v) (:location v))]
+                (cons (compact {:output k :path (relative p workdir)
                                 :size (:size v)})
                       (mapcat #(walk k %) (:secondaryFiles v))))
               (map? v) (mapcat #(walk k %) (vals v))
