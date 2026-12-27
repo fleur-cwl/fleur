@@ -583,6 +583,35 @@
          [nil "--raw" ""]]
         past-run-options))
 
+(def ^:private export-options
+  (into [[nil "--db FILE" "" :default "fleur.db"]
+         [nil "--all" ""]]
+        past-run-options))
+
+(defn- export!
+  "`fleur export [RUN ...] [--all] [--db FILE]` (experimental): write runs to a
+   SQLite database."
+  [args]
+  (let [{:keys [options arguments errors]} (cli/parse-opts args export-options)
+        _ (when errors (throw (ex-info (str/join "\n" errors) {})))
+        _ (when (and (:all options) (seq arguments))
+            (throw (ex-info "name runs or use --all, not both" {})))
+        workdir (cli-workdir options (effective-config options))
+        ;; runs from before Fleur recorded events have nothing to export
+        {recs true skipped false}
+        (if (:all options)
+          (do (find-run! workdir nil)   ; throws if there are none
+              (group-by #(.exists (history/events-file workdir (:run-id %))) (history/list-runs workdir)))
+          {true (distinct (map #(find-run! workdir %) (or (seq arguments) [nil])))})
+        _ (when skipped
+            (binding [*out* *err*]
+              (println (str *command* ": skipped, as they have no recorded events: "
+                            (str/join ", " (map :name skipped))))))
+        _ (when (empty? recs) (throw (ex-info "there is nothing to export" {})))
+        ;; loaded only here, as no other command needs a database
+        path ((requiring-resolve 'fleur.export/export!) workdir recs (:db options))]
+    (println (str "Exported " (if (next recs) (str (count recs) " runs") (:name (first recs))) " to " path))))
+
 (def ^:private clean-options
   (into [[nil "--older-than AGE" ""
           :parse-fn config/parse-duration :validate [some? "expected an age such as 30d or 12h"]]
@@ -670,6 +699,7 @@
                      "rerun" (rerun-command args)
                      "inputs" (inputs-command args)
                      "clean" (System/exit (clean! args))
+                     "export" (export! args)
                      "report" (let [[options run] (subcommand-opts args report-options)]
                                 (write-report! (cli-workdir options (effective-config options)) run (:output options))
                                 nil)

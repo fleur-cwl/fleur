@@ -36,4 +36,6 @@
   (b/uber {:class-dir class-dir
            :uber-file uber-file
            :basis @basis
+           ;; sqlite-jdbc has a library of 1 MB for each of 20 platforms
+           :exclude ["org/sqlite/native/(?!(Linux|Mac)/(x86_64|aarch64)/).*"]
            :main main}))
