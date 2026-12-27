@@ -35,10 +35,7 @@
             [fleur.workdir :as wd])
   (:gen-class))
 
-(def version
-  "From `resources/fleur/version.txt`, which `build.clj` and
-   `scripts/package.sh` read too."
-  (str/trim (slurp (io/resource "fleur/version.txt"))))
+(def version history/fleur-version)
 
 (def ^:dynamic *command*
   "What the user typed, for messages: `cwl-runner`, or `fleur run` etc."
