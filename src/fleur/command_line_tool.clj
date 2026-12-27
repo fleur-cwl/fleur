@@ -142,11 +142,13 @@
 (defn evaluation-context
   "Build an expression-evaluation context from a tool and a `runtime` map.
    `:inputs` maps each input id to its current value; `:runtime` carries
-   runtime.* values (outdir, tmpdir, cores, ram, ...)."
+   runtime.* values (outdir, tmpdir, cores, ram, ...); `:cwl-version` the
+   tool's, for the rules on escapes that depend on it."
   [tool runtime]
   (let [lib (:expressionLib (requirement tool "InlineJavascriptRequirement"))]
     (cond-> {:inputs (into {} (map (fn [[k input]] [k (:value input)]) (:inputs tool)))
              :runtime (or runtime {})}
+      (:cwlVersion tool) (assoc :cwl-version (name (:cwlVersion tool)))
       (seq lib) (assoc :fleur/expression-lib (vec lib)))))
 
 (defn- eval-when-context

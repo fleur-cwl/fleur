@@ -329,7 +329,9 @@
    exactly one expression returns the raw value (type preserved); otherwise
    each expression result is spliced in (strings as-is, anything else as
    Python-style JSON) and backslash escapes apply: `\\$(` and `\\${` produce
-   a literal `$(`/`${`, and `\\\\` a single backslash.
+   a literal `$(`/`${`, and `\\\\` a single backslash. In documents before
+   CWL v1.2 (`:cwl-version` in the context) a backslash is dropped before any
+   character, so `\\$x` gives `$x`.
 
    opts: `:js?` true enables full JavaScript (InlineJavascriptRequirement);
    `:strip-whitespace?` (default true) false keeps surrounding whitespace (as
@@ -352,6 +354,9 @@
                ;; a backslash escape (three-character lookahead)
                (let [la (subs scan s (min (count scan) (inc e)))]
                  (cond
+                   (#{"v1.0" "v1.1"} (:cwl-version context))
+                   (recur (subs scan e) (conj parts prefix (subs la 1 2)) false)
+
                    (or (= la "\\$(") (= la "\\${"))
                    (recur (subs scan (inc e)) (conj parts prefix (subs la 1)) false)
 

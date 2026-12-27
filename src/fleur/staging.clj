@@ -460,6 +460,8 @@
                                            (dissoc sf :basename :fleur/entryname)))
                       (:secondaryFiles obj)))))))
 
+(declare remap-paths)
+
 (defn initial-work-dir!
   "Process the tool's `InitialWorkDirRequirement` (if any), staging its
    `:listing` into `outdir` following CWL v1.2 (and cwltool): expressions may
@@ -476,14 +478,21 @@
    metadata `:fleur/absolute-entries` lists them as `{:host staged-path
    :container entryname :writable bool}` so the container can mount them.
 
+   For a container, the inputs in `context` have the paths they have inside it,
+   so that text staged from them does too. `host-paths` maps those back
+   ({container path -> host path}), to find the files to stage.
+
    Returns a map from each staged source path to its path in `outdir`, so
    callers can point input File objects at their staged copies (see
    `remap-paths`)."
   ([tool outdir] (initial-work-dir! tool outdir nil false))
   ([tool outdir context js?] (initial-work-dir! tool outdir context js? nil))
   ([tool outdir context js? absolute-root]
+   (initial-work-dir! tool outdir context js? absolute-root nil))
+  ([tool outdir context js? absolute-root host-paths]
    (if-let [req (rt/find-requirement tool "InitialWorkDirRequirement")]
-     (let [items (map dirent->object (iwd-items (:listing req) context js?))]
+     (let [items (map #(remap-paths (dirent->object %) host-paths)
+                      (iwd-items (:listing req) context js?))]
        (doseq [item items]
          (when-not (file-object? item)
            (throw (ex-info (str "InitialWorkDir listing entry is not a File, Directory or Dirent: "

@@ -73,12 +73,13 @@
 ;;; ---------------------------------------------------------------------------
 
 (defn- primary-files
-  "All File/Directory objects directly held by a value (scalar or array), not
+  "All File/Directory objects held by a value (also in arrays and records), not
    descending into their secondaryFiles."
   [v]
   (cond
     (stg/file-object? v) [v]
     (sequential? v)      (mapcat primary-files v)
+    (map? v)             (mapcat primary-files (vals v)) ; a record
     :else                nil))
 
 (defn plan-mounts
@@ -123,6 +124,7 @@
         (:secondaryFiles v)   (update :secondaryFiles #(mapv (fn [sf] (remap-value sf path-map)) %))))
 
     (sequential? v) (mapv #(remap-value % path-map) v)
+    (map? v)        (update-vals v #(remap-value % path-map)) ; a record
     :else           v))
 
 (defn remap-tool-paths

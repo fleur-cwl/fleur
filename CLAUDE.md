@@ -17,7 +17,9 @@ The codebase is organized into these namespaces:
   version 1.7 — its ES6 mode mis-handles e.g. `Array.apply`) and only when
   `InlineJavascriptRequirement` is in effect. String interpolation is a port
   of cwl-utils `scanner`/`interpolate`: surrounding whitespace is trimmed
-  (except for InitialWorkDir entries), `\$(`/`\${`/`\\` escapes apply, and
+  (except for InitialWorkDir entries), `\$(`/`\${`/`\\` escapes apply (in
+  v1.0/v1.1 documents a backslash is dropped before any character, so `\$x` is
+  `$x`: `:cwl-version` in the context), and
   non-string results are spliced as Python-style `json.dumps` (`py-json-dumps`).
 - `fleur.runtime`: Constructs the CWL `runtime` object (`outdir`, `tmpdir`,
   `cores`, `ram`, ...) exposed to expressions as `runtime.*`, honoring
@@ -816,7 +818,9 @@ This is the algorithm `build-command-line` implements (a port of cwltool's
   subdirectories); entries are copied, and input Files staged this way are
   re-pointed at the staged copy (`stg/remap-paths`; under a container at the
   copy's in-container path, `staged-container-paths` in `fleur.task`, so e.g.
-  `bwa-mem2 index $(inputs.sequences)` writes next to the staged copy).
+  `bwa-mem2 index $(inputs.sequences)` writes next to the staged copy). Under a
+  container the entries are evaluated with in-container paths, as a staged
+  script is read there; Files in them are mapped back to be staged.
 - **Default formats** (`fleur.process/default-formats`, in `run-loaded`): a
   top-level input File with no `format` gets the single format its input
   parameter or record field declares (cwltool would reject it); bio-cwl-tools

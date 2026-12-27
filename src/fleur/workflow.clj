@@ -271,11 +271,12 @@
    `self` bound to that input's value and `inputs` to `base`. For a scattered
    step this runs per scatter job, so `self` is the individual scattered element
    (CWL: `valueFrom` is evaluated after scattering)."
-  [in-specs base js?]
+  [in-specs base js? version]
   (into {} (for [[inp-id spec] in-specs]
              [inp-id (if (:valueFrom spec)
                        (expr/evaluate (:valueFrom spec)
-                                      {:inputs base :self (get base inp-id) :runtime {}}
+                                      {:inputs base :self (get base inp-id) :runtime {}
+                                       :cwl-version version}
                                       {:js? js?})
                        (get base inp-id))])))
 
@@ -454,7 +455,7 @@
    scattered input's `valueFrom` sees `self` = its element) and its `when` guard
    evaluated; skipped jobs contribute null to the output arrays. Job `i` runs
    with task path `<step path>/i`, so identical jobs get distinct work dirs."
-  [tool base-job {:keys [step path scatter method out-ids in-specs when-expr tag-expr js? opts]}]
+  [tool base-job {:keys [step path scatter method out-ids in-specs when-expr tag-expr js? version opts]}]
   (let [arrays (map #(get base-job %) scatter)
         run (engine/run-context opts)
         key (str/join "/" path)]
@@ -481,7 +482,7 @@
                         (engine/async
                          (fn []
                            (engine/check-cancelled! run)
-                           (let [job (apply-value-from in-specs node js?)
+                           (let [job (apply-value-from in-specs node js? version)
                                  out (if (passes-when? when-expr job js?)
                                        (:boundOutputs (process/run tool (restrict-job tool job)
                                                                    (-> opts
@@ -509,6 +510,7 @@
   (let [tool (inherit-requirements workflow step (step-process step basedir opts))
         base (resolve-step-base step env)
         step-name (name sid)
+        version (some-> (:cwlVersion workflow) name)
         path (conj (vec (:task-path opts)) step-name)
         key (str/join "/" path)
         step-opts (assoc opts :task-path path)
@@ -516,7 +518,7 @@
         ;; non-scatter: apply valueFrom now; a scattered step applies it per job
         ;; inside run-scatter. A non-scatter step whose `when` is false is
         ;; skipped wholesale.
-        job (when-not scatter? (apply-value-from (:in step) base js?))
+        job (when-not scatter? (apply-value-from (:in step) base js? version))
         skipped? (and (not scatter?)
                       (not (passes-when? (:when step) job js?)))
         t0 (log/now-nanos)
@@ -531,7 +533,7 @@
                                                  :in-specs (:in step)
                                                  :when-expr (:when step)
                                                  :tag-expr (:fleur/tag step)
-                                                 :js? js?
+                                                 :js? js? :version version
                                                  :opts step-opts})
                          skipped?
                          [(skipped-outputs (:out step)) nil]

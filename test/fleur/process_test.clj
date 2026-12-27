@@ -3,7 +3,9 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.data.json :as json]
-            [fleur.process :as process]))
+            [fleur.process :as process])
+  (:import [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
 
 (deftest dispatch-expression-tool-test
   (testing "an ExpressionTool is dispatched and evaluated"
@@ -91,3 +93,37 @@
   (testing "without cwl:requirements the tool is unchanged"
     (let [tool {:class "ExpressionTool" :requirements [{:class "X"}]}]
       (is (= [tool {:x 1}] (process/apply-job-requirements tool {:x 1}))))))
+
+(deftest escapes-follow-the-document-version-test
+  (doseq [[version script value-from] [["v1.0" "X=script; echo $X in" "$b in"]
+                                       ["v1.2" "X=script; echo \\$X in" "\\$b in"]]]
+    (testing (str version ", in a tool's staged script and a step's valueFrom")
+      (let [dir (str (Files/createTempDirectory "fleur-esc" (make-array FileAttribute 0)))
+            doc (io/file dir "wf.cwl")]
+        (spit doc (str "cwlVersion: " version "
+class: Workflow
+requirements: {StepInputExpressionRequirement: {}}
+inputs: {a: string}
+outputs:
+  script: {type: File, outputSource: s/script}
+  b: {type: string, outputSource: s/b}
+steps:
+  s:
+    in: {a: a, b: {valueFrom: '\\$b $(inputs.a)'}}
+    out: [script, b]
+    run:
+      class: CommandLineTool
+      requirements:
+        InitialWorkDirRequirement:
+          listing:
+            - entryname: s.sh
+              entry: 'X=script; echo \\$X $(inputs.a)'
+      baseCommand: 'true'
+      inputs: {a: string, b: string}
+      outputs:
+        script: {type: File, outputBinding: {glob: s.sh}}
+        b: {type: string, outputBinding: {outputEval: $(inputs.b)}}
+"))
+        (let [o (:boundOutputs (process/run-file (str doc) {:a "in"} {:workdir (str dir "/work")}))]
+          (is (= script (slurp (:path (:script o)))))
+          (is (= value-from (:b o))))))))

@@ -19,6 +19,7 @@
    error suggesting the `:schema-salad-tool` backend)."
   (:require [clojure.string :as str]
             [clojure.java.io :as io]
+            [clojure.walk :as walk]
             [clj-yaml.core :as yaml]
             [fleur.schema-salad :as schema-salad]))
 
@@ -454,6 +455,21 @@
                      {:backend backend}))
      (throw (ex-info (str "Unknown preprocessing backend: " backend) {:backend backend})))))
 
+(defn- inherit-version
+  "Give the processes written inside `doc` its `cwlVersion`, if that is older
+   than v1.2: some rules depend on the version of the document they are in."
+  [doc]
+  (let [version (some-> (:cwlVersion doc) name)]
+    (if (#{"v1.0" "v1.1"} version)
+      (walk/postwalk #(if (and (map? %) (:class %) (contains? % :inputs) (contains? % :outputs)
+                               (not (:cwlVersion %)))
+                        (assoc % :cwlVersion version)
+                        %)
+                     doc)
+      doc)))
+
+(declare load-file*)
+
 (defn preprocess-file
   "Read and preprocess a CWL file. With `:backend :cwljava` (default), cwljava
    loads and fully preprocesses it. With `:backend :clojure`, parses the YAML and
@@ -462,6 +478,9 @@
    (cwljava only) is the document's URI when it differs from the file's, as
    for a downloaded remote document."
   ([f] (preprocess-file f {}))
+  ([f opts] (inherit-version (load-file* f opts))))
+
+(defn- load-file*
   ([f {:keys [backend] :or {backend default-backend} :as opts}]
    (case backend
      :cwljava (cwljava-load-file f (select-keys opts [:uri]))

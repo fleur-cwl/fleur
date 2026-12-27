@@ -162,7 +162,14 @@
     (testing "backslash escapes follow cwl-utils interpolate"
       (is (= "$(inputs.x)" (expr/evaluate "\\$(inputs.x)" ctx)))
       (is (= "a \\ v" (expr/evaluate "a \\\\ $(inputs.x)" ctx)))
-      (is (= "\\q v" (expr/evaluate "\\q $(inputs.x)" ctx))))
+      (is (= "\\q v" (expr/evaluate "\\q $(inputs.x)" ctx)))
+      (testing "and before CWL v1.2 drop the backslash before any character"
+        (doseq [v ["v1.0" "v1.1"] :let [ctx (assoc ctx :cwl-version v)]]
+          (is (= "$Y v" (expr/evaluate "\\$Y $(inputs.x)" ctx)))
+          (is (= "q v" (expr/evaluate "\\q $(inputs.x)" ctx)))
+          (is (= "$(inputs.x)" (expr/evaluate "\\$(inputs.x)" ctx)))
+          (is (= "a \\ v" (expr/evaluate "a \\\\ $(inputs.x)" ctx))))
+        (is (= "\\$Y v" (expr/evaluate "\\$Y $(inputs.x)" (assoc ctx :cwl-version "v1.2"))))))
     (testing "non-string results are spliced as Python-style sorted JSON"
       (is (= "o={\"a\": [1.5, \"s\"], \"b\": 1}" (expr/evaluate "o=$(inputs.o)" ctx))))
     (testing "whitespace is stripped by default, kept on request"
