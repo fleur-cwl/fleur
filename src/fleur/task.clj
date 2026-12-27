@@ -44,6 +44,7 @@
    the cache format version — with the task's own work-dir path normalized away,
    so the same task in a new run gets the same key."
   (:require [clojure.java.io :as io]
+            [clojure.set :as set]
             [clojure.string :as str]
             [fleur.cache :as cache]
             [fleur.command-line-tool :as clt]
@@ -486,12 +487,16 @@
                                               (:container-opts opts))))
             c-runtime (assoc runtime :outdir (:outdir spec) :tmpdir (:tmpdir spec))
             host-ctx (clt/evaluation-context tool runtime)
-            ;; InitialWorkDirRequirement stages onto the HOST outdir, so File
-            ;; sources resolve to host paths; runtime.* references are consumed
-            ;; inside the container, so use the container runtime there.
+            ;; InitialWorkDirRequirement stages onto the HOST outdir, from host
+            ;; paths; what its entries say is read inside the container, so
+            ;; they are evaluated with the paths there (as in cwltool).
             ;; absolute entrynames only when the container is required (CWL)
-            staged (stg/initial-work-dir! tool host-out (assoc host-ctx :runtime c-runtime) js?
-                                          (when (container-required? tool) (wd/path dir :iwd)))
+            staged (stg/initial-work-dir! tool host-out
+                                          (clt/evaluation-context
+                                           (docker/remap-tool-paths tool (:path-map spec)) c-runtime)
+                                          js?
+                                          (when (container-required? tool) (wd/path dir :iwd))
+                                          (set/map-invert (:path-map spec)))
             spec (update spec :mounts into (iwd-mounts staged))
             ;; inputs staged by InitialWorkDir refer to the staged copies (as in
             ;; cwltool), at their in-container paths; the rest to their mounts

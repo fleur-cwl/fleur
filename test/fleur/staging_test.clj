@@ -288,3 +288,18 @@
             (is (= [{:host (.getPath (io/file abs "mnt/x/in.txt")) :container "/mnt/x/in.txt" :writable false}]
                    (:fleur/absolute-entries (meta staged))))
             (is (= "2" (slurp (io/file abs "mnt/x/in.txt"))))))))))
+
+(deftest initial-work-dir-for-a-container-test
+  (testing "text gets the paths in the container; files come from the host"
+    (let [dir (str (java.nio.file.Files/createTempDirectory "iwd" (make-array java.nio.file.attribute.FileAttribute 0)))
+          host (str dir "/x.txt")
+          out (doto (io/file dir "out") .mkdirs)
+          x {:class "File" :path "/c/x.txt" :basename "x.txt"}]
+      (spit host "content")
+      (stg/initial-work-dir! {:requirements [{:class "InitialWorkDirRequirement"
+                                              :listing [{:entryname "run.sh" :entry "cat $(inputs.x.path)"}
+                                                        {:entryname "copy.txt" :entry "$(inputs.x)"}
+                                                        "$(inputs.x)"]}]}
+                             (str out) {:inputs {:x x} :runtime {}} false nil {"/c/x.txt" host})
+      (is (= "cat /c/x.txt" (slurp (io/file out "run.sh"))))
+      (is (= "content" (slurp (io/file out "copy.txt")) (slurp (io/file out "x.txt")))))))

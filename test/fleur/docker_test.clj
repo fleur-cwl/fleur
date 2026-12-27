@@ -84,6 +84,16 @@
       (is (= "/var/lib/cwl/inputs/0/a.idx"
              (get-in remapped [:inputs :a :value :secondaryFiles 0 :path]))))))
 
+(deftest files-in-records-test
+  (let [tool {:inputs {:libs {:value [{:n 1 :reads {:class "File" :path "/d/a.fq" :basename "a.fq"}}]}}}
+        {:keys [mounts path-map]} (docker/plan-mounts tool "/out" "/tmp1" "/c/out" "/tmp")
+        c (get path-map "/d/a.fq")]
+    (testing "are mounted, and get their paths in the container"
+      (is (some? c))
+      (is (some #(= "/d/a.fq" (:host %)) mounts))
+      (is (= [{:n 1 :reads {:class "File" :path c :basename "a.fq" :dirname (.getParent (io/file c))}}]
+             (get-in (docker/remap-tool-paths tool path-map) [:inputs :libs :value]))))))
+
 (deftest docker-run-argv-test
   (testing "assembles docker run with mounts, workdir, image and command"
     (is (= ["docker" "run" "--rm" "-i"
