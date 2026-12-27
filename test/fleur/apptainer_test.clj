@@ -10,10 +10,17 @@
             [fleur.apptainer :as app]
             [fleur.command-line-tool :as clt]
             [fleur.container :as container]
+            [fleur.process :as process]
             [fleur.workdir :as wd]))
 
 (def fake-bin
   (.getAbsolutePath (io/file "test/resources/fake-apptainer/apptainer")))
+
+(deftest find-binary-test
+  (is (= fake-bin (app/find-binary fake-bin)) "a full path")
+  (is (str/ends-with? (app/find-binary "sh") "/sh") "a name on the PATH")
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not found" (app/find-binary "/no/such/apptainer")))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not found" (app/find-binary "no-such-apptainer"))))
 
 (deftest naming-test
   (testing "image references become docker:// URIs unless they have a scheme"
@@ -118,6 +125,32 @@
   (testing "paths with ':' or ',' use --mount"
     (is (= ["--mount" "type=bind,\"source=/d/a,b:c\",destination=/var/lib/cwl/inputs/0/a,ro"]
            (app/mount-args {:host "/d/a,b:c" :container "/var/lib/cwl/inputs/0/a" :mode "ro"})))))
+
+(deftest recorded-inputs-test
+  (testing "a task's inputs are recorded where they came from, not at their
+            in-container path or as the copy staged into the work dir"
+    (let [workdir (wd/create-temp-workdir)
+          in (doto (io/file workdir "in.txt") (spit "data\n"))
+          tool {:class "CommandLineTool"
+                :requirements [{:class "DockerRequirement" :dockerPull "busybox:latest"}]
+                :baseCommand ["cat"]
+                :inputs {:f {:type "File" :inputBinding {:position 1}}}
+                :outputs {}}
+          staging {:class "InitialWorkDirRequirement" :listing ["$(inputs.f)"]}
+          recorded (fn [tool opts]
+                     (let [state (atom nil)]
+                       (try (process/run tool {:f {:class "File" :path (.getPath in)}}
+                                         (merge {:workdir workdir :fleur.events/state state} opts))
+                            ;; the fake apptainer cannot run anything
+                            (catch Exception _ nil))
+                       (mapv #(select-keys % [:param :path :size])
+                             (:inputs (first (vals (:tasks @state)))))))
+          expected [{:param "f" :path (.getPath in) :size 5}]
+          fake {:container-engine :apptainer
+                :container-opts {:binary fake-bin :cacheDir (str workdir "/sif")}}]
+      (is (= expected (recorded tool fake)))
+      (is (= expected (recorded (update tool :requirements conj staging) fake)))
+      (is (= expected (recorded (assoc tool :requirements [staging]) {}))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Real apptainer (guarded)

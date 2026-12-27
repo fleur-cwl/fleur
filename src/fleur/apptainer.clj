@@ -74,15 +74,18 @@
 
 (defn- on-path [name]
   (some (fn [dir]
-          (let [f (io/file dir name)]
+          (let [f (File. ^String dir ^String name)]
             (when (and (.isFile f) (.canExecute f)) (.getPath f))))
         (str/split (or (System/getenv "PATH") "") (re-pattern File/pathSeparator))))
 
 (defn find-binary
-  "The apptainer binary to use: `binary` if given, else `apptainer` on the
-   PATH, else `singularity`. Throws a helpful error when neither is found."
+  "The apptainer binary to use: `binary` (a name or a path) if given, else
+   `apptainer` on the PATH, else `singularity`. Throws a helpful error when neither is found."
   [binary]
-  (or (when binary (or (on-path binary) (when (.canExecute (io/file binary)) binary)
+  (or (when binary (or (if (str/includes? binary "/")
+                         (let [f (io/file binary)]
+                           (when (and (.isFile f) (.canExecute f)) binary))
+                         (on-path binary))
                        (throw (ex-info (str "container engine apptainer: binary '" binary "' not found")
                                        {:binary binary}))))
       (when (on-path "apptainer") "apptainer")

@@ -431,9 +431,11 @@
    options (`:executor-opts`); a retry (`:fleur/attempt` > 1) runs in a fresh
    directory with the escalation in `:fleur/escalation` applied.
 
-   Returns `{:task task :tool built-tool :context ctx :container-argv argv|nil}`
-   where `built-tool` carries `:commandLine` and `ctx` is the host-side
-   evaluation context used to bind outputs."
+   Returns `{:task task :tool built-tool :context ctx :container-argv argv|nil
+   :inputs values}` where `built-tool` carries `:commandLine`, `ctx` is the
+   host-side evaluation context used to bind outputs, and `:inputs` are the
+   input values from before any staging, whose Files are where they came from
+   (not in-container paths or staged copies): what provenance is recorded from."
   [tool opts]
   (let [run (engine/run-context opts)
         js? (clt/inline-javascript? tool)
@@ -464,6 +466,7 @@
                  (clt/add-input-secondary-files (clt/evaluation-context tool runtime)
                                                 (not (:fleur/nested? opts)))
                  clt/load-input-listings)
+        source-inputs (input-values tool)
         ev (fn [v ctx] (when v (expr/evaluate v ctx {:js? js?})))
         keyed #(assoc % :cache-key (resolved-key % tool ikey mode))
         base (cond-> {:id hash :hash hash :input-key ikey :label label :path path :dir dir
@@ -533,7 +536,7 @@
         (wd/write! task cargv)
         ;; cwl.output.json may name container paths: map them back to out/
         {:task task :tool built :context (assoc host-ctx :container-outdir (:outdir spec))
-         :container-argv cargv})
+         :container-argv cargv :inputs source-inputs})
       (let [tool (cond-> (stg/stage-renamed-inputs! tool (wd/path dir :inputs))
                    (:stage-inputs? opts) (stg/stage-inputs! host-out))
             ;; InitialWorkDir entries staged from inputs: the inputs then refer
@@ -555,7 +558,7 @@
                         :inputs (input-values tool)
                         :staged (vec (sort (.list (io/file host-out)))))))]
         (wd/write! task nil)
-        {:task task :tool built :context ctx :container-argv nil}))))
+        {:task task :tool built :context ctx :container-argv nil :inputs source-inputs}))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Running
@@ -616,8 +619,8 @@
 (defn- reuse
   "The result of a cache hit: the freshly built (never executed) work dir is
    removed and the tool is returned with the recorded outputs of the earlier
-   task in `(:dir rec)`."
-  [run tool task cmd rec]
+   task in `(:dir rec)`. `inputs` are the values from `build`."
+  [run tool task cmd rec inputs]
   (let [dir (:dir rec)
         label (:label task)]
     (wd/delete-dir! (:dir task))
@@ -625,7 +628,7 @@
     (engine/count-task! run :cached)
     (log/task-cached! {:step label :tag (:tag task) :path (:path task) :cache-key (:cache-key task)
                        :workdir dir :resumed-from (get-in run [:resume-from :name])
-                       :inputs (file-manifest (input-values tool) (:cache-mode run :standard))})
+                       :inputs (file-manifest inputs (:cache-mode run :standard))})
     (log/task-outputs! {:step label :tag (:tag task) :workdir dir :outputs (file-manifest (:outputs rec))})
     (assoc tool
            :commandLine cmd
@@ -689,7 +692,7 @@
    first attempt). Returns `{:bound tool}` on success, or `{:failed result
    :task task :step step-settings}`."
   [tool opts run]
-  (let [{:keys [task tool context container-argv]} (build tool opts)
+  (let [{:keys [task tool context container-argv inputs]} (build tool opts)
         label (:label task)
         cmd (or container-argv (:argv task))]
     (if-let [rec (when (and (= 1 (:attempt task))
@@ -697,12 +700,12 @@
                    (some-> (:resume-from run)
                            :run-id
                            (as-> rid (cache/lookup (:workdir run) rid (:cache-key task)))))]
-      {:bound (reuse run tool task cmd rec)}
+      {:bound (reuse run tool task cmd rec inputs)}
       (let [_ (log/command! {:step label :argv cmd})
             _ (log/task-start! {:step label :tag (:tag task) :path (:path task) :hash (:hash task)
                                 :cache-key (:cache-key task) :attempt (:attempt task)
                                 :workdir (:dir task) :resources (:resources task)
-                                :inputs (file-manifest (input-values tool) (:cache-mode run :standard))})
+                                :inputs (file-manifest inputs (:cache-mode run :standard))})
             result (execute! run task)
             usage (wd/read-usage (:dir task))
             _ (log/task-done! (cond-> {:step label :tag (:tag task) :path (:path task) :exit (:exit result)
