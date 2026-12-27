@@ -291,9 +291,10 @@ example (the variant-calling workflow over several samples).
 Groundwork, in order:
 1. ✅ One place for file locations (`fleur.location`), and a clear error for
    inputs that aren't local.
-2. A small storage protocol for task data (details, list, read, fetch, store),
-   used by `--resume`, output collection and `--outdir`, with a local
-   implementation and an in-memory one in the tests.
+2. ✅ A small storage protocol for task data (`fleur.store`), used by
+   `--resume`, output collection and `--outdir`, with a local implementation and
+   an in-memory one in the tests. Still local only: the tree of a Directory
+   when it is an input, and the TUI and API views of outputs.
 3. With the Batch executor: staging as data (a task lists the files it needs; a
    separate step puts them in place), and executors that say what they do
    themselves, such as starting the container.

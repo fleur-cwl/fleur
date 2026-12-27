@@ -29,6 +29,18 @@ The codebase is organized into these namespaces:
   local files can be read; `check-readable!` (in `process/run-loaded`) names
   the inputs with other schemes (`s3://`) before a run starts, and
   `location->path` throws for them (`{:fleur/error :location}`).
+- `fleur.store`: the `Store` protocol (stat, children, open, fetch!, put!,
+  make-dir!, delete!) for task data that may one day not be on a local file
+  system (S3). A *ref* is a local path, or a URI whose scheme picks the store
+  (`register!`; only the local one exists). Output collection
+  (`bind-outputs`, `stg/describe`), `--resume`'s output checks
+  (`fleur.cache`), manifests and `publish-outputs` go through it: in those, use
+  `store/...` and `store/object-ref` rather than `io/file` and `:path`. A file
+  in another store has a `:location` and no `:path`. Scripts and logs in the
+  task dir, run history, config and CWL files stay plain files, and inputs
+  must be local. `copy!` never destroys its source: `--outdir` may be the
+  directory of an input that is passed through. `fleur.memory-store` (tests) is
+  a second store, S3-like, that keeps the code honest.
 - `fleur.staging`: Resolves input File/Directory paths to absolute locations
   (materializing File/Directory
   literals, populating CWL File metadata: `location`, `basename`, `dirname`,
@@ -499,7 +511,7 @@ clojure -X:test :nses '[fleur.command-line-tool-test]'
 Test files live in `test/`: `fleur.command-line-tool-test`,
 `fleur.expression-test`, `fleur.expression-tool-test`, `fleur.preprocess-test`,
 `fleur.process-test`, `fleur.workflow-test`, `fleur.runtime-test`,
-`fleur.staging-test`, `fleur.location-test` (escapes, `s3://` errors, a workflow in a directory with spaces), `fleur.docker-test`, `fleur.cwljava-test`,
+`fleur.staging-test`, `fleur.store-test` (the local and in-memory stores alike, outputs/resume/publishing with refs that aren't local, `--outdir` over an input), `fleur.location-test` (escapes, `s3://` errors, a workflow in a directory with spaces), `fleur.docker-test`, `fleur.cwljava-test`,
 `fleur.pipeline-test`, `fleur.log-test`, `fleur.validate-test`, `fleur.workdir-test`, `fleur.executor-test`
 (local executor: admission, clamping, cancel, time limit), `fleur.task-test`
 (hashing, work-dir layout, failure report, outdir publishing), `fleur.cache-test`

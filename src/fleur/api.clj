@@ -507,6 +507,7 @@
   ([doc] (run! doc {} {}))
   ([doc inputs] (run! doc inputs {}))
   ([doc inputs opts]
+   (engine/check-directories! opts)
    (let [workdir (.getAbsolutePath (io/file (or (:workdir opts) (default-workdir))))
          id (str (UUID/randomUUID))
          st (atom (events/initial-state))

@@ -12,7 +12,8 @@
             [clojure.string :as str]
             [fleur.expression :as expr]
             [fleur.location :as loc]
-            [fleur.runtime :as rt])
+            [fleur.runtime :as rt]
+            [fleur.store :as store])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -30,11 +31,12 @@
       [basename ""])))
 
 (defn sha1-checksum
-  "CWL checksum string (`sha1$<hex>`) of a file's contents."
-  [path]
+  "CWL checksum string (`sha1$<hex>`) of the contents of the file `ref`
+   (`fleur.store`)."
+  [ref]
   (let [md (java.security.MessageDigest/getInstance "SHA-1")
         buf (byte-array 65536)]
-    (with-open [in (io/input-stream (io/file path))]
+    (with-open [in (store/open ref)]
       (loop []
         (let [n (.read in buf)]
           (when (pos? n)
@@ -184,13 +186,12 @@
    must be 64 KiB or smaller; a larger file raises a fatal error (CWL v1.2:
    `loadContents` must fail rather than silently truncate)."
   [path]
-  (let [f   (io/file path)
-        len (.length f)]
+  (let [len (or (:size (store/stat path)) 0)]
     (when (> len load-contents-limit)
       (throw (ex-info (str "loadContents: file is larger than the 64 KiB limit: "
                            path " (" len " bytes)")
                       {:path path :size len :limit load-contents-limit})))
-    (slurp f :encoding "UTF-8")))
+    (store/read-text path)))
 
 (defn load-contents-value
   "Attach `:contents` to a File value (or to each File of an array value) for
@@ -532,19 +533,38 @@
 ;;; Final output object
 ;;; ---------------------------------------------------------------------------
 
-(defn- dir-listing
-  "Deep listing (File/Directory objects) of the directory at `path`."
-  [path]
-  (->> (.listFiles (io/file path))
-       (sort-by #(.getName ^java.io.File %))
-       (mapv (fn [^java.io.File c]
-               (if (.isDirectory c)
-                 {:class "Directory" :location (loc/path->location (.getPath c))
-                  :path (.getPath c) :basename (.getName c)
-                  :listing (dir-listing (.getPath c))}
-                 {:class "File" :location (loc/path->location (.getPath c))
-                  :path (.getPath c) :basename (.getName c)
-                  :size (.length c) :checksum (sha1-checksum (.getPath c))})))))
+(defn describe
+  "A CWL File/Directory object for what is at `ref` (`fleur.store`): location
+   (and path, if local), basename, and for a File nameroot/nameext, size and
+   checksum. A file that isn't local only gets a checksum if its store knows it,
+   as working it out would mean downloading the file."
+  ([ref] (describe ref (store/stat ref)))
+  ([ref st]
+   (let [bn (store/basename ref)
+         obj (store/object-at {:class (if (= :dir (:kind st)) "Directory" "File") :basename bn} ref)]
+     (if (= :dir (:kind st))
+       obj
+       (let [[root ext] (split-ext bn)
+             checksum (or (:checksum st) (when (loc/local? ref) (sha1-checksum ref)))]
+         (cond-> (assoc obj :nameroot root :nameext ext :size (or (:size st) 0))
+           checksum (assoc :checksum checksum)))))))
+
+(defn dir-listing
+  "Listing (File/Directory objects) of the directory `ref`; `deep?` recurses
+   into subdirectories."
+  [ref deep?]
+  (mapv (fn [n]
+          (let [c (store/child ref n)
+                o (describe c)]
+            (cond-> o
+              (and deep? (= "Directory" (:class o))) (assoc :listing (dir-listing c true)))))
+        (store/children ref)))
+
+(defn- plain-listing-entry
+  "A listing entry as final outputs have it: without nameroot/nameext."
+  [o]
+  (cond-> (dissoc o :nameroot :nameext)
+    (:listing o) (update :listing #(mapv plain-listing-entry %))))
 
 (defn finalize-fs-object
   "Complete a File/Directory object for a final output: a `file://` location,
@@ -552,24 +572,22 @@
    `listing` (cwltool semantics). File `contents` are dropped, as cwltool does
    when relocating outputs. Recurses into `secondaryFiles`/`listing`."
   [obj]
-  (let [p (loc/object-path obj)
-        f (when (and (string? p) (not (str/starts-with? p "_:"))) (io/file p))
-        exists? (and f (.exists f))
+  (let [ref (store/object-ref obj)
+        st (when (and (string? ref) (not (str/starts-with? ref "_:")) (store/supported? ref))
+             (store/stat ref))
         obj (cond-> obj
-              exists? (assoc :path (.getPath f)
-                             :location (loc/path->location (.getPath f)))
-              (and exists? (nil? (:basename obj))) (assoc :basename (.getName f)))]
+              st (store/object-at ref)
+              (and st (nil? (:basename obj))) (assoc :basename (store/basename ref)))]
     (case (:class obj)
       "File"
       (cond-> (dissoc obj :contents)
-        (and exists? (.isFile f)) (assoc :size (.length f)
-                                         :checksum (sha1-checksum (.getPath f)))
+        (= :file (:kind st)) (merge (select-keys (describe ref st) [:size :checksum]))
         (:secondaryFiles obj) (update :secondaryFiles #(mapv finalize-fs-object %)))
 
       "Directory"
       (cond
         (contains? obj :listing) (update obj :listing #(mapv finalize-fs-object %))
-        (and exists? (.isDirectory f)) (assoc obj :listing (dir-listing (.getPath f)))
+        (= :dir (:kind st)) (assoc obj :listing (mapv plain-listing-entry (dir-listing ref true)))
         :else obj)
 
       obj)))
