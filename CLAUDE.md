@@ -179,7 +179,10 @@ The codebase is organized into these namespaces:
   each task's `.task.edn`; nothing else depends on it, and `fleur.main` loads it
   only for this command. The schema is `resources/fleur/export.sql` (column
   comments included): with every change to it, increase `schema-version`.
-  Databases aren't migrated, a run is replaced whole. `build.clj` keeps only
+  Databases aren't migrated. A run is replaced, but its results only if they
+  can be read: `<workflow>.export.yml` maps output tables to database tables
+  (`fleur.results`, which knows nothing of databases), and only files that still
+  have the recorded checksum are loaded. `build.clj` keeps only
   the Linux and Mac libraries of `sqlite-jdbc`.
 - `fleur.files`: files as values for navigation (`view`): JSON/JSONL/EDN/
   YAML/CWL/CSV/TSV parsed (up to 8 MiB, else text), text (also `.gz`) capped,

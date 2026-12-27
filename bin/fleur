@@ -105,12 +105,15 @@ EOF
     export) cat <<'EOF'
 Usage: fleur export [RUN ...] [options]
 
-Write runs to a SQLite database: each run, its tasks, and the files they read
-and made. RUN is a run's name or id (default: the latest run). Exporting a run
-again brings it up to date. This is experimental: the tables may change.
+Write runs to a SQLite database: each run, its tasks, the files they read and
+made, and its results, if a file says what those are. RUN is a run's name or id
+(default: the latest run). Exporting a run again brings it up to date. This is
+experimental: the tables may change.
 
       --db FILE       the database, made if it isn't there (default: fleur.db)
       --all           every run in the work directory
+      --tables FILE   which outputs are results to load into tables (default:
+                      WORKFLOW.export.yml beside WORKFLOW.cwl, if it is there)
   -w, --workdir DIR   the work directory (default: $FLEUR_WORKDIR, else ./work)
 EOF
       ;;

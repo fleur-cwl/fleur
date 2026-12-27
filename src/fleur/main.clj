@@ -582,12 +582,14 @@
 
 (def ^:private export-options
   (into [[nil "--db FILE" "" :default "fleur.db"]
-         [nil "--all" ""]]
+         [nil "--all" ""]
+         [nil "--tables FILE" "" :validate [#(.isFile (io/file %)) "no such file"]]]
         past-run-options))
 
 (defn- export!
-  "`fleur export [RUN ...] [--all] [--db FILE]` (experimental): write runs to a
-   SQLite database."
+  "`fleur export [RUN ...] [--all] [--db FILE] [--tables FILE]` (experimental):
+   write runs to a SQLite database. Returns the exit status: 1 if results of a
+   run could not be read."
   [args]
   (let [{:keys [options arguments errors]} (cli/parse-opts args export-options)
         _ (when errors (throw (ex-info (str/join "\n" errors) {})))
@@ -606,8 +608,15 @@
                             (str/join ", " (map :name skipped))))))
         _ (when (empty? recs) (throw (ex-info "there is nothing to export" {})))
         ;; loaded only here, as no other command needs a database
-        path ((requiring-resolve 'fleur.export/export!) workdir recs (:db options))]
-    (println (str "Exported " (if (next recs) (str (count recs) " runs") (:name (first recs))) " to " path))))
+        {:keys [file rows problems]}
+        ((requiring-resolve 'fleur.export/export!) workdir recs (:db options) :mapping (:tables options))]
+    (println (str "Exported " (if (next recs) (str (count recs) " runs") (:name (first recs))) " to " file))
+    (doseq [[table n] (sort rows)]
+      (println (str "  " table ": " n (if (= 1 n) " row" " rows"))))
+    (binding [*out* *err*]
+      (doseq [[run message] problems]
+        (println (str *command* ": the results of " run " were not exported: " message))))
+    (if (seq problems) 1 0)))
 
 (def ^:private clean-options
   (into [[nil "--older-than AGE" ""
@@ -696,7 +705,7 @@
                      "rerun" (rerun-command args)
                      "inputs" (inputs-command args)
                      "clean" (System/exit (clean! args))
-                     "export" (export! args)
+                     "export" (System/exit (export! args))
                      "report" (let [[options run] (subcommand-opts args report-options)]
                                 (write-report! (cli-workdir options (effective-config options)) run (:output options))
                                 nil)

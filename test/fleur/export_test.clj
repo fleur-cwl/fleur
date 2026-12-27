@@ -5,7 +5,9 @@
             [clojure.test :refer [deftest is testing]]
             [fleur.api :as api]
             [fleur.export :as export]
-            [fleur.history :as hist])
+            [fleur.history :as hist]
+            [fleur.results :as results]
+            [fleur.staging :as stg])
   (:import [java.sql ResultSet]
            [org.sqlite JDBC]))
 
@@ -51,12 +53,15 @@
         _ (api/result h2 120000)
         [a b :as recs] (hist/list-runs wd)
         in-run #(str " run_id = '" (:run-id %) "' ")]
-    (is (= db (export/export! wd [a] db)))
+    (is (= {:file db :rows {} :problems []} (export/export! wd [a] db)))
     (testing "the run"
       (is (= [["succeeded" "read-qc.cwl" nil 1]]
              (q db "SELECT status, replace(document, rtrim(document, replace(document, '/', '')), ''),
                            resumed_from, started_at < ended_at FROM run")))
       (is (= [["sampleA"]] (q db "SELECT json_extract(inputs, '$.samples[0].id') FROM run"))))
+    (testing "the versions that made it"
+      (is (= [[hist/fleur-version 64 1]]
+             (q db "SELECT fleur_version, length(workflow_hash), workflow_modified IS NOT NULL OR workflow_commit IS NULL FROM run"))))
     (testing "its tasks"
       (is (= [["report" 1] ["stats" 4]] (q db "SELECT step, count(*) FROM task GROUP BY step ORDER BY step")))
       (is (= [[5]] (q db "SELECT count(*) FROM task WHERE status = 'succeeded' AND exit_code = 0 AND attempt = 1
@@ -159,3 +164,155 @@
         recs (mapv #(record-run! wd (str "r" %) {} []) (range 8))]
     (run! deref (mapv #(future (export/export! wd [%] (str wd "/runs.db"))) recs))
     (is (= [[8]] (q (str wd "/runs.db") "SELECT count(*) FROM run")))))
+
+;;; ---------------------------------------------------------------------------
+;;; Results
+;;; ---------------------------------------------------------------------------
+
+(defn- put! [dir name text]
+  (let [f (io/file dir name)] (io/make-parents f) (spit f text) (str f)))
+
+(defn- finished-run!
+  "A run of `document` with `outputs` {output [file ...]}, as they are now."
+  [wd id document outputs]
+  (record-run! wd id {:status :succeeded :document document}
+               [[11 "run-outputs" {:outputs (update-vals outputs
+                                                         (fn [files]
+                                                           (mapv (fn [f] {:class "File" :path f :basename (.getName (io/file f))
+                                                                          :checksum (stg/sha1-checksum f)})
+                                                                 files)))}]
+                [12 "run-summary" {:status "succeeded"}]]))
+
+(def ^:private mapping
+  "tables:
+  typing:
+    output: summary
+    key: [sample]
+    missing: [NA, '-']
+    columns:
+      sample: text
+      st: {type: text, from: sequence_type}
+      bases: {type: integer, from: length}
+      gc: real
+")
+
+(defn- problem [f] (try (f) nil (catch clojure.lang.ExceptionInfo e (ex-message e))))
+
+(deftest mapping-test
+  (let [d (temp-dir)
+        read* #(results/read-mapping (put! d "m.yml" %))
+        problem* #(problem (fn [] (read* %)))]
+    (is (= [{:name "typing" :output "summary" :key ["sample"] :missing #{"NA" "-"}
+             :columns [{:name "sample" :type "text" :from "sample"} {:name "st" :type "text" :from "sequence_type"}
+                       {:name "bases" :type "integer" :from "length"} {:name "gc" :type "real" :from "gc"}]}]
+           (:tables (read* mapping))))
+    (is (= "/a/b.c.export.yml" (str (results/mapping-file "/a/b.c.cwl#main"))))
+    (testing "mistakes are named"
+      (doseq [[text expected]
+              {"" "needs tables"
+               "tables: [" "m.yml"
+               "tables: {a: 1}" "a needs an output and columns"
+               "tables: {a: {output: x}}" "a needs columns"
+               "tables: {a: {columns: {b: text}}}" "a needs an output"
+               "tables: {a: {outputs: x, columns: {b: text}}}" "\"outputs\" (did you mean output?)"
+               "tables: {a: {output: x, columns: {b: string}}}" "a.b needs a type: text, integer or real, not \"string\""
+               "tables: {a: {output: x, columns: {b: {typ: text}}}}" "(did you mean type?)"
+               "tables: {a: {output: x, key: sampel, columns: {sample: text}}}" "\"sampel\" is not one of its columns (did you mean sample?)"
+               "tables: {a: {output: x, columns: {b: text, B: text}}}" "two columns called b"
+               "tables: {a: {output: x, columns: {run_id: text}}}" "a.run_id: Fleur has a column"
+               "tables: {'a; b': {output: x, columns: {'c\"d': text}}}" "table \"a; b\" needs a name of letters"}]
+        (is (str/includes? (str (problem* text)) expected) text)))))
+
+(deftest results-test
+  (let [wd (temp-dir)
+        db (str wd "/r.db")
+        doc (put! wd "w/typing.cwl" "class: Workflow\n")
+        _ (put! wd "w/typing.export.yml" mapping)
+        table (fn [name & rows] (put! wd name (apply str "sample\tsequence_type\tlength\tgc\textra\n" (map #(str % "\n") rows))))
+        a (finished-run! wd "a" doc {:summary [(table "a/s.tsv" "k1\t11\t5683051\t57.02\tz" "k\"2\"\tNA\t\t-\tz")]})
+        b (finished-run! wd "b" doc {:summary [(table "b/s.tsv" "k3\t258\t10\t1e1\t")
+                                               (put! wd "b/t.csv" "gc,length,sequence_type,sample\n2,3,4,\"x,y\"\n")]})
+        rows #(q db "SELECT run_id, file_position, row_no, sample, st, bases, gc FROM typing ORDER BY run_id, file_position, row_no")
+        all [["a" 1 1 "k1" "11" 5683051 57.02] ["a" 1 2 "k\"2\"" nil nil nil]
+             ["b" 1 1 "k3" "258" 10 10.0] ["b" 2 1 "x,y" "4" 3 2.0]]
+        export! (fn [recs & opts] (dissoc (apply export/export! wd recs db opts) :file))]
+    (testing "the mapping beside the workflow is used; types, renamed columns, missing values, several files"
+      (is (= {:rows {"typing" 4} :problems []} (export! [a b])))
+      (is (= all (rows)))
+      (is (= [["a" "typing" "summary" 2] ["b" "typing" "summary" 2]]
+             (q db "SELECT * FROM result_load ORDER BY run_id"))))
+    (testing "exporting again duplicates nothing"
+      (export! [a b])
+      (is (= all (rows))))
+    (testing "results stay when their files are gone or have changed; the run is still exported"
+      (io/delete-file (str wd "/a/s.tsv"))
+      (table "b/s.tsv" "k3\t999\t10\t1\t")
+      (let [{:keys [problems]} (export! [a b])]
+        (is (= ["run_a" "run_b"] (map first problems)))
+        (is (str/includes? (second (first problems)) "no longer there"))
+        (is (str/includes? (second (second problems)) "changed since the run")))
+      (is (= all (rows)))
+      (is (= [[2]] (q db "SELECT count(*) FROM run"))))
+    (testing "another version of the workflow may have more columns"
+      (put! wd "w/typing.export.yml" (str mapping "      extra: text\n"))
+      (let [c (finished-run! wd "c" doc {:summary [(table "c/s.tsv" "k4\t1\t1\t1\tnew")]})]
+        (is (= {:rows {"typing" 1} :problems []} (export! [c])))
+        (is (= [["a" nil] ["a" nil] ["b" nil] ["b" nil] ["c" "new"]] (q db "SELECT run_id, extra FROM typing ORDER BY run_id")))
+        (testing "but not a column of another type"
+          (put! wd "w/typing.export.yml" (str/replace mapping "bases: {type: integer" "bases: {type: text"))
+          (is (str/includes? (second (first (:problems (export! [c])))) "typing.bases is integer in the database, not text"))
+          (is (= [[5]] (q db "SELECT count(*) FROM typing"))))))
+    (testing "a table can't take the name of one of ours"
+      (put! wd "w/typing.export.yml" (str/replace mapping "typing:" "Task:"))
+      (is (str/includes? (second (first (:problems (export! [(finished-run! wd "d" doc {:summary [(table "d/s.tsv")]})]))))
+                         "something else called Task")))
+    (testing "another mapping can be given"
+      (let [m (put! wd "other.yml" "tables: {only_ids: {output: summary, columns: {id: {type: text, from: sample}}}}")
+            e (finished-run! wd "e" doc {:summary [(table "e/s.tsv" "z\t1\t1\t1\t")]})]
+        (is (= {:rows {"only_ids" 1} :problems []} (export! [e] :mapping m)))
+        (testing "and what an earlier one gave is replaced"
+          (put! wd "w/typing.export.yml" mapping)
+          (export! [e])
+          (is (= [[0]] (q db "SELECT count(*) FROM only_ids")))
+          (is (= [["typing" 1]] (q db "SELECT table_name, rows FROM result_load WHERE run_id = 'e'"))))))
+    (testing "a file that was overwritten is read from the task that made it"
+      (let [dir (str wd "/ab/1")
+            kept (table "ab/1/out/s.tsv" "q\t7\t1\t1\t")
+            sum (stg/sha1-checksum kept)
+            published (table "out/s.tsv" "other\t0\t0\t0\t")
+            rec (record-run! wd "f" {:document doc :status :succeeded}
+                             [[11 "task-start" {:workdir dir :step "x" :path ["x"] :attempt 1}]
+                              [12 "task-outputs" {:workdir dir :outputs [{:param "o" :class "File" :path kept :checksum sum}]}]
+                              [13 "run-outputs" {:outputs {:summary {:class "File" :path published :checksum sum}}}]
+                              [14 "run-summary" {:status "succeeded"}]])]
+        (is (= {:rows {"typing" 1} :problems []} (export! [rec])))
+        (is (= [["q" "7"]] (q db "SELECT sample, st FROM typing WHERE run_id = 'f'")))))
+    (testing "a run without outputs, or a workflow without a mapping, has no results: no problem"
+      (is (= {:rows {} :problems []}
+             (export! [(record-run! wd "g" {:document doc :status :failed} [[11 "run-summary" {:status "failed"}]])
+                       (finished-run! wd "h" (put! wd "w/plain.cwl" "") {:summary [(table "h/s.tsv")]})]))))
+    (testing "a table without rows is recorded as such"
+      (is (= {:rows {"typing" 0} :problems []} (export! [(finished-run! wd "i" doc {:summary [(table "i/s.tsv")]})])))
+      (is (= [[0]] (q db "SELECT rows FROM result_load WHERE run_id = 'i'"))))))
+
+(deftest unusable-results-test
+  (let [wd (temp-dir)
+        doc (put! wd "w.cwl" "")
+        _ (put! wd "w.export.yml" mapping)
+        problem-with (fn [text & [output]]
+                       (let [rec (finished-run! wd "x" doc {(or output :summary) [(put! wd "s.tsv" text)]})]
+                         (second (first (:problems (export/export! wd [rec] (str wd "/r.db")))))))
+        header "sample\tsequence_type\tlength\tgc\n"]
+    (doseq [[text expected]
+            {(str header "a\t1\t5.5\t1\n") "line 2, length: \"5.5\" is not an integer"
+             (str header "a\t1\t1\tn/a\n") "line 2, gc: \"n/a\" is not a number"
+             (str header "a\t1\t1\tNaN\n") "\"NaN\" is not a number"
+             (str header "a\t1\t1\n") "line 2 has 3 cells, the header 4"
+             (str header "a\t1\t1\t1\nb\t1\t1\t1\na\t1\t1\t1\n") "s.tsv line 4: a is on"
+             (str header "NA\t1\t1\t1\n") "the key of typing (sample) is empty"
+             "sample\tsequence_typ\tlength\tgc\n" "no column \"sequence_type\" (did you mean sequence_typ?)"
+             "sample\tgc\tsequence_type\tlength\tgc\n" "2 columns \"gc\""
+             "" "no column \"sample\""}]
+      (is (str/includes? (str (problem-with text)) expected) text))
+    (is (str/includes? (problem-with header :sumary) "the workflow has no output \"summary\" (did you mean sumary?)"))
+    (is (= [[1]] (q (str wd "/r.db") "SELECT count(*) FROM run")) "the run itself is exported")))

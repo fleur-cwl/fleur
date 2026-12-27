@@ -19,6 +19,10 @@ CREATE TABLE run (
   container_engine TEXT,
   cache_mode       TEXT,
   resumed_from     TEXT,              -- a run_id, which may not have been exported
+  fleur_version    TEXT,
+  workflow_hash    TEXT,              -- of the CWL files, scripts, ...: the same for the same version
+  workflow_commit  TEXT,              -- the git commit they were at
+  workflow_modified INTEGER,          -- 1 if they differed from it
   started_at       TEXT,
   ended_at         TEXT,
   inputs           TEXT,              -- JSON object
@@ -83,6 +87,24 @@ CREATE TABLE task_file (
   checksum    TEXT,
   PRIMARY KEY (run_id, task_no, direction, position),
   FOREIGN KEY (run_id, task_no) REFERENCES task ON DELETE CASCADE
+);
+
+-- The tables of results: those that workflows' .export.yml files name. Each has
+-- the columns given there, after
+--   run_id        the run
+--   file_position the output file: the position of its row in run_file
+--   row_no        1, 2, ... in the file
+CREATE TABLE result_table (
+  name TEXT PRIMARY KEY COLLATE NOCASE
+);
+
+-- That a run's results are in a table, even if they are 0 rows.
+CREATE TABLE result_load (
+  run_id     TEXT NOT NULL REFERENCES run ON DELETE CASCADE,
+  table_name TEXT NOT NULL REFERENCES result_table (name),
+  output     TEXT NOT NULL,           -- the workflow's output they are from
+  rows       INTEGER NOT NULL,
+  PRIMARY KEY (run_id, table_name)
 );
 
 CREATE INDEX task_file_path ON task_file (path);
