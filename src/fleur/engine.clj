@@ -394,7 +394,7 @@
           ;; concurrently: `requiring-resolve` from several threads at once can
           ;; return a var that another thread is still loading (interned but
           ;; unbound) -> "Attempting to call unbound fn".
-        _ (require 'fleur.task 'fleur.workflow)
+        _ (require 'fleur.task 'fleur.workflow 'fleur.source)
         mode (cache-mode opts)
         owned? (nil? (:executor opts))
         workdir (:workdir opts)
@@ -404,8 +404,10 @@
             (log/cache-warning! {:message (str "resuming " (:name resume-from) " which used --cache="
                                                (name (:cache-mode resume-from)) ", now --cache="
                                                (name mode) ": no task will match")}))
-        rec (hist/start-run! workdir (cond-> {:run-id session-id :cache-mode mode}
+        definition (when-let [d (:document opts)] ((resolve 'fleur.source/definition) d))
+        rec (hist/start-run! workdir (cond-> {:run-id session-id :cache-mode mode :fleur-version hist/fleur-version}
                                        (:document opts)     (assoc :document (str (:document opts)))
+                                       definition           (assoc :definition definition)
                                        (:command-line opts) (assoc :command-line (vec (:command-line opts)))
                                        resume-from (assoc :resumed-from (select-keys resume-from [:run-id :name]))))
         _ (when (contains? opts ::inputs)

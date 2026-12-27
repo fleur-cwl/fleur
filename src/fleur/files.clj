@@ -10,7 +10,8 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [fleur.inputs :as in]
-            [fleur.location :as loc])
+            [fleur.location :as loc]
+            [fleur.yaml :as cwl])
   (:import [java.io File InputStream]
            [java.util.zip GZIPInputStream]))
 
@@ -97,7 +98,8 @@
     #"\.(jsonl|ndjson)$" (fn [s] (into [] (comp (remove str/blank?) (map #(json/read-str % :key-fn keyword)))
                                        (str/split-lines s)))
     #"\.edn$"            #(edn/read-string {:default tagged-literal} %)
-    #"\.(ya?ml|cwl)$"    #(yaml/parse-string %)
+    #"\.cwl$"            cwl/parse-cwl
+    #"\.ya?ml$"          #(yaml/parse-string %)
     #"\.csv$"            #(table % \,)
     #"\.(tsv|tab)$"      #(table % \tab)
     nil))

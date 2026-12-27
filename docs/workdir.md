@@ -33,7 +33,7 @@ work/
 
 | file | contents |
 |---|---|
-| `run.edn` | the run's name, status, times and command line |
+| `run.edn` | the run's name, status, times and command line, and the versions of Fleur and the workflow |
 | `inputs.json` | the inputs it started with, as a job file you can run again |
 | `outputs.json` | the workflow's outputs, if it succeeded |
 | `events.jsonl` | everything that happened, one event per line |

@@ -25,6 +25,10 @@
       :start        <epoch ms>  :end <epoch ms>|nil
       :document     \"/abs/doc.cwl\"|nil
       :command-line [\"arg\" ...]|nil
+      :fleur-version \"0.4.1\"
+      :definition   {:hash … :files n :commit … :modified? …}|nil
+                                      ; which version of the document
+                                      ; (`fleur.source/definition`)
       :cwd          \"/abs\"
       :cache-mode   :standard | :deep
       :resumed-from {:run-id … :name …}|nil
@@ -50,6 +54,11 @@
 ;;; ---------------------------------------------------------------------------
 ;;; Layout + atomic I/O
 ;;; ---------------------------------------------------------------------------
+
+(def fleur-version
+  "This version of Fleur, from `resources/fleur/version.txt`, which `build.clj`
+   and `scripts/package.sh` read too."
+  (str/trim (slurp (io/resource "fleur/version.txt"))))
 
 (defn fleur-dir
   "`<workdir>/.fleur`."
