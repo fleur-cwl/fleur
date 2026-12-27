@@ -57,6 +57,7 @@
             [fleur.log :as log]
             [fleur.runtime :as rt]
             [fleur.staging :as stg]
+            [fleur.store :as store]
             [fleur.validate :as validate]
             [fleur.workdir :as wd])
   (:import [java.security MessageDigest]))
@@ -122,14 +123,15 @@
   ([values] (file-manifest values :standard))
   ([values mode]
    (letfn [(entry [param v]
-             (let [p (or (loc/object-path v) (:location v))
-                   f (when (and p (loc/local? p) (not (str/starts-with? p "_:"))) (io/file p))]
+             (let [p (store/object-ref v)
+                   st (when (and p (not (str/starts-with? p "_:")) (store/supported? p)) (store/stat p))
+                   file? (= :file (:kind st))]
                (cond-> {:param (name param) :class (:class v)}
                  p                     (assoc :path p)
-                 (and f (.isFile f))   (assoc :size (.length f) :mtime (.lastModified f))
+                 file?                 (merge (select-keys st [:size :mtime]))
                  (:checksum v)         (assoc :checksum (:checksum v))
-                 (and f (.isFile f) (= mode :deep) (not (:checksum v)))
-                 (assoc :checksum (str "sha256$" (cache/content-hash f))))))
+                 (and file? (loc/local? p) (= mode :deep) (not (:checksum v)))
+                 (assoc :checksum (str "sha256$" (cache/content-hash p))))))
            (walk [param v]
              (cond
                (stg/file-object? v) (cons (entry param v)

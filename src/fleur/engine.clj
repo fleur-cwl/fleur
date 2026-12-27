@@ -40,6 +40,7 @@
             [fleur.location :as loc]
             [fleur.log :as log]
             [fleur.staging :as stg]
+            [fleur.store :as store]
             [fleur.workdir :as wd])
   (:import [java.io File]
            [java.nio.file Files LinkOption]
@@ -56,6 +57,17 @@
   "The run context carried in `opts`, or nil outside `with-run`."
   [opts]
   (::run opts))
+
+(defn check-directories!
+  "Throw, before anything runs, when the run's `:outdir` or `:workdir` is
+   somewhere that Fleur can't write to (`s3://...`)."
+  [{:keys [outdir workdir]}]
+  (doseq [[option dir ok?] [["--outdir" outdir store/supported?]
+                            ["--workdir" workdir loc/local?]] ; tasks run in it
+          :when (and dir (not (ok? (str dir))))]
+    (throw (ex-info (str option " " dir ": Fleur can only write to a local directory, not to "
+                         (loc/scheme (str dir)) "://")
+                    {:fleur/error :location :location (str dir) :scheme (loc/scheme (str dir))}))))
 
 (defn resolve-workdir
   "The library's work directory: `:workdir` from `opts`, else `$FLEUR_WORKDIR`,
@@ -161,44 +173,18 @@
 (defn- under? [^String path ^String dir]
   (and path dir (str/starts-with? path (str dir "/"))))
 
-(defn- delete-tree! [^File f]
-  (when (and (.isDirectory f) (not (Files/isSymbolicLink (.toPath f))))
-    (doseq [c (.listFiles f)] (delete-tree! c)))
-  (.delete f))
-
-(defn- copy-or-link!
-  "Copy `src` to `dest` (recursively for a directory). Regular files under
-   `workdir` are hard-linked when possible (falling back to a copy); anything
-   else is copied. Never symlinks: the work dir may be cleaned later."
-  [^File src ^File dest workdir]
-  (when (or (.exists dest) (Files/isSymbolicLink (.toPath dest)))
-    (delete-tree! dest))
-  (io/make-parents dest)
-  (if (.isDirectory src)
-    (do (.mkdirs dest)
-        (doseq [^File c (.listFiles src)]
-          (copy-or-link! c (io/file dest (.getName c)) workdir)))
-    (when-not (and (under? (.getPath src) workdir)
-                   (not (Files/isSymbolicLink (.toPath src)))
-                   (try (Files/createLink (.toPath dest) (.toPath src)) true
-                        (catch Exception _ false)))
-      (Files/copy (.toPath src) (.toPath dest)
-                  ^"[Ljava.nio.file.CopyOption;" (make-array java.nio.file.CopyOption 0)))))
-
 (defn- relocate
   "Rewrite a File/Directory object (and its Directory listing) from `src` to
    `dest` paths."
   [obj ^String src ^String dest]
   (let [move (fn [p] (if (= p src) dest (if (under? p src) (str dest (subs p (count src))) p)))
         fix (fn fix [o]
-              (let [p (loc/object-path o)]
+              (let [p (store/object-ref o)]
                 (if-not p
                   o
                   (let [np (move p)]
-                    (cond-> (assoc o :path np)
-                      (:dirname o)  (assoc :dirname (.getParent (io/file np)))
-                      (:location o) (assoc :location (if (loc/scheme (:location o))
-                                                       (loc/path->location np) np))
+                    (cond-> (store/object-at o np)
+                      (:dirname o) (assoc :dirname (store/parent np))
                       (:listing o) (update :listing #(mapv fix %)))))))]
     (fix obj)))
 
@@ -207,29 +193,43 @@
    value rewritten to refer to the copies. A File's secondaryFiles are placed
    next to it. Name clashes (e.g. the same basename from several scatter jobs)
    go into numbered subdirectories `<outdir>/2/`, `<outdir>/3/`, ...; the same
-   source referenced twice is published once. Literal Files (no path) and
-   non-File values pass through."
+   source referenced twice is published once, and one that is already in its
+   place in `outdir` (an input passed through) stays as it is. Files under
+   `workdir` are hard-linked when possible, never symlinked: the work dir may be
+   cleaned later. Literal Files (no path) and non-File values pass through."
   [outputs outdir workdir]
-  (let [outdir (.getPath (.getAbsoluteFile (io/file outdir)))
+  (let [outdir (store/absolute outdir)
+        ;; every file to publish, so that none is overwritten by another before
+        ;; its turn: an input passed through may already be in `outdir`
+        sources (delay
+                 (into #{} (keep #(some-> (store/object-ref %) store/real))
+                      (filter #(and (stg/file-object? %) (store/object-ref %))
+                              (tree-seq coll? #(if (map? %) (vals %) %) outputs))))
         used (atom {})                     ; dest path -> src path
         published (atom {})                ; src path -> dest path
+        dest-in (fn [dir obj] (store/child dir (or (:basename obj) (store/basename (store/object-ref obj)))))
         publish1 (fn [obj target-dir]
-                   (let [src (loc/object-path obj)
+                   (let [src (store/object-ref obj)
                          dest (or (get @published src)
-                                  (let [d (.getPath (io/file target-dir (or (:basename obj) (.getName (io/file src)))))]
-                                    (copy-or-link! (io/file src) (io/file d) workdir)
+                                  (let [d (dest-in target-dir obj)]
+                                    (store/copy! src d {:link-under workdir})
                                     (swap! used assoc d src)
                                     (swap! published assoc src d)
                                     d))]
                      (relocate obj src dest)))
-        publishable? (fn [obj] (when-let [p (loc/object-path obj)] (.exists (io/file p))))
+        publishable? (fn [obj] (when-let [p (store/object-ref obj)]
+                                 (and (store/supported? p) (store/exists? p))))
         group-dir (fn [members]
                     (first (for [dir (cons outdir (map #(str outdir "/" %) (iterate inc 2)))
                                  :when (every? (fn [m]
-                                                 (let [src (loc/object-path m)
-                                                       d (.getPath (io/file dir (or (:basename m) (.getName (io/file src)))))]
-                                                   (or (not (contains? @used d))
-                                                       (= src (get @used d)))))
+                                                 (let [src (store/object-ref m)
+                                                       d (dest-in dir m)]
+                                                   (if (contains? @used d)
+                                                     (= src (get @used d))
+                                                     (or (not (store/exists? d))
+                                                         (let [there (store/real d)]
+                                                           (or (not (contains? @sources there))
+                                                               (= there (store/real src))))))))
                                                members)]
                              dir)))
         walk (fn walk [v]
@@ -246,7 +246,7 @@
                  (map? v)        (into (empty v) (map (fn [[k x]] [k (walk x)]) v))
                  (sequential? v) (mapv walk v)
                  :else           v))]
-    (.mkdirs (io/file outdir))
+    (store/make-dir! outdir)
     (walk outputs)))
 
 ;;; ---------------------------------------------------------------------------
@@ -375,7 +375,8 @@
     ;; The run's event sink (fleur.events): bound for everything the run does
     ;; (virtual threads convey it), so every lifecycle event lands in the run's
     ;; state atom and in .fleur/runs/<id>/events.jsonl.
-    (let [workdir (resolve-workdir opts)
+    (let [_ (check-directories! opts)
+          workdir (resolve-workdir opts)
           session-id (str (or (:session-id opts) (UUID/randomUUID)))
           snk (events/sink {:run-id session-id
                             :file (hist/events-file workdir session-id)

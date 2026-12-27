@@ -23,7 +23,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [fleur.history :as hist]
-            [fleur.location :as loc]
+            [fleur.store :as store]
             [fleur.workdir :as wd])
   (:import [java.io File FileInputStream]
            [java.nio.file Files LinkOption]
@@ -113,14 +113,14 @@
   (and (map? v) (contains? #{"File" "Directory"} (:class v))))
 
 (defn output-paths
-  "Every on-disk path referenced by File/Directory objects in `outputs`
+  "The ref (`fleur.store`) of every file and directory referenced by File/Directory objects in `outputs`
    (including secondaryFiles and Directory listings)."
   [outputs]
   (let [acc (transient [])]
     (letfn [(walk [v]
               (cond
                 (file-object? v)
-                (do (when-let [p (or (loc/object-path v) (:location v))]
+                (do (when-let [p (store/object-ref v)]
                       (when-not (str/starts-with? (str p) "_:")
                         (conj! acc (str p))))
                     (run! walk (:secondaryFiles v))
@@ -131,11 +131,12 @@
     (vec (distinct (persistent! acc)))))
 
 (defn- path-identity [p]
-  (let [f (io/file p)]
-    (cond
-      (.isDirectory f) {:dir? true}
-      (.isFile f)      {:size (.length f) :mtime (.lastModified f)}
-      :else            nil)))
+  (when (store/supported? p)
+    (let [st (store/stat p)]
+      (case (:kind st)
+        :dir  {:dir? true}
+        :file (select-keys st [:size :mtime :etag])
+        nil))))
 
 (defn- unchanged? [[p id]]
   (let [now (path-identity p)]

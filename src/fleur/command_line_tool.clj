@@ -8,6 +8,7 @@
             [fleur.log :as log]
             [fleur.runtime :as rt]
             [fleur.staging :as stg]
+            [fleur.store :as store]
             [fleur.types :as types]
             [fleur.validate :as validate]
             [fleur.docker :as docker]))
@@ -491,46 +492,47 @@
   (.getPathMatcher (java.nio.file.FileSystems/getDefault) (str "glob:" pat)))
 
 (defn glob-paths
-  "Paths (absolute strings) under `dir` matching the glob `pattern`, sorted.
-   Like Python's glob: `*`/`?`/`[...]` match within one path component,
-   wildcards do not match a leading dot, and a pattern without wildcards
-   matches the named file or directory if it exists. `.` is `dir` itself."
+  "Refs (`fleur.store`; absolute paths for a local directory) under `dir`
+   matching the glob `pattern`, sorted. Like Python's glob: `*`/`?`/`[...]`
+   match within one path component, wildcards do not match a leading dot, and a
+   pattern without wildcards matches the named file or directory if it exists.
+   `.` is `dir` itself."
   [dir pattern]
-  (let [root (io/file dir)]
-    (cond
-      (or (= "." pattern) (= "./" pattern) (= "" pattern))
-      [(.getPath root)]
+  (cond
+    (contains? #{"." "./" ""} pattern)
+    [(store/child dir "")]
 
-      (not (glob-meta? pattern))
-      (let [f (io/file root pattern)]
-        (if (.exists f) [(str (.normalize (.toPath f)))] []))
+    (not (glob-meta? pattern))
+    (let [ref (store/child dir pattern)]
+      (if (store/exists? ref)
+        [(if (loc/local? ref) (str (.normalize (.toPath (io/file ref)))) ref)]
+        []))
 
-      :else
-      (let [parts (remove #(or (= "" %) (= "." %)) (str/split pattern #"/"))]
-        (->> (reduce (fn [paths part]
-                       (if (glob-meta? part)
-                         (let [m (glob-matcher part)
-                               hidden-ok? (str/starts-with? part ".")]
-                           (for [^java.io.File p paths
-                                 :when (.isDirectory p)
-                                 ^java.io.File c (sort-by #(.getName ^java.io.File %) (.listFiles p))
-                                 :when (and (or hidden-ok? (not (str/starts-with? (.getName c) ".")))
-                                            (.matches m (.toPath (io/file (.getName c)))))]
-                             c))
-                         (for [^java.io.File p paths
-                               :let [c (io/file p part)]
-                               :when (.exists c)]
-                           c)))
-                     [root]
-                     parts)
-             (map #(.getPath ^java.io.File %))
-             sort
-             vec)))))
+    :else
+    (let [parts (remove #(or (= "" %) (= "." %)) (str/split pattern #"/"))]
+      (->> parts
+           (reduce (fn [refs part]
+                     (if (glob-meta? part)
+                       (let [m (glob-matcher part)
+                             hidden-ok? (str/starts-with? part ".")]
+                         (for [ref refs
+                               :when (store/dir? ref)
+                               ^String n (store/children ref)
+                               :when (and (or hidden-ok? (not (str/starts-with? n ".")))
+                                          (.matches m (.toPath (io/file n))))]
+                           (store/child ref n)))
+                       (for [ref refs
+                             :let [c (store/child ref part)]
+                             :when (store/exists? c)]
+                         c)))
+                   [(store/child dir "")])
+           sort
+           vec))))
 
 (defn glob-files
   "Find files (not directories) matching a glob pattern in the given directory."
   [directory pattern]
-  (filter #(.isFile (io/file %)) (glob-paths directory pattern)))
+  (filter store/file? (glob-paths directory pattern)))
 
 (defn- load-listing-mode
   "The effective loadListing for a Directory output: the outputBinding's, else
@@ -539,32 +541,6 @@
   (or (some-> (:loadListing binding) name)
       (some-> (requirement tool "LoadListingRequirement") :loadListing name)
       "no_listing"))
-
-(defn- fs-object
-  "A CWL File/Directory object for an existing path on disk, with location,
-   basename/nameroot/nameext and (for Files) size and checksum."
-  [path]
-  (let [f (io/file path)
-        bn (.getName f)
-        i (.lastIndexOf bn ".")
-        [nr ne] (if (pos? i) [(subs bn 0 i) (subs bn i)] [bn ""])]
-    (if (.isDirectory f)
-      {:class "Directory" :location (loc/path->location path) :path path :basename bn}
-      {:class "File" :location (loc/path->location path) :path path :basename bn
-       :nameroot nr :nameext ne
-       :size (.length f) :checksum (stg/sha1-checksum path)})))
-
-(defn- listing
-  "Directory listing entries (File/Directory objects) for `path`; `deep?`
-   recurses into subdirectories."
-  [path deep?]
-  (->> (.listFiles (io/file path))
-       (sort-by #(.getName ^java.io.File %))
-       (mapv (fn [^java.io.File c]
-               (let [o (fs-object (.getPath c))]
-                 (if (and deep? (.isDirectory c))
-                   (assoc o :listing (listing (.getPath c) true))
-                   o))))))
 
 (defn- substitute-suffix
   "Apply a secondaryFiles suffix pattern to a basename: each leading `^`
@@ -580,8 +556,8 @@
 (defn- secondary-files-for
   "Collect the secondaryFiles of an output `primary` File per `patterns`."
   [primary patterns context js?]
-  (let [path (:path primary)
-        prefix (subs path 0 (inc (.lastIndexOf ^String path "/")))]
+  (let [dir (store/parent (store/object-ref primary))
+        beside #(if (or (not (loc/local? %)) (.isAbsolute (io/file %))) % (str dir "/" %))]
     (reduce
      (fn [acc sf]
        (let [sf (if (map? sf) sf {:pattern sf})
@@ -604,12 +580,10 @@
                      (or (nil? item) (= "" item)) acc
                      :else
                      (let [p (if (string? item)
-                               (str prefix item)
-                               (or (:path item) (loc/location->path (:location item))))
-                           p (if (.isAbsolute (io/file p)) p (str prefix p))
-                           f (io/file p)]
+                               (str dir "/" item)
+                               (beside (store/object-ref item)))]
                        (cond
-                         (.exists f) (conj acc (cond-> (fs-object p)
+                         (store/exists? p) (conj acc (cond-> (stg/describe p)
                                                  (and (map? item) (:basename item))
                                                  (assoc :basename (:basename item))))
                          required (throw (ex-info (str "Missing required secondary file '" p "'")
@@ -664,11 +638,11 @@
                 r (->> patterns
                        (mapcat #(glob-paths outdir %))
                        (mapv (fn [p]
-                               (let [o (fs-object p)]
+                               (let [o (stg/describe p)]
                                  (cond
                                    (= "Directory" (:class o))
                                    (if (not= "no_listing" ll)
-                                     (assoc o :listing (listing p (= "deep_listing" ll)))
+                                     (assoc o :listing (stg/dir-listing p (= "deep_listing" ll)))
                                      o)
 
                                    (:loadContents binding)
@@ -729,16 +703,17 @@
    relative `location`/`path` against `outdir` and translate a container path
    (under `container-outdir`) back to the host outdir."
   [outdir container-outdir obj]
-  (let [p (loc/object-path obj)
+  (let [p (store/object-ref obj)
         p (cond
             (nil? p) nil
+            (not (loc/local? p)) p
             (and container-outdir (or (= p container-outdir)
                                       (str/starts-with? p (str container-outdir "/"))))
             (str outdir (subs p (count container-outdir)))
             (.isAbsolute (io/file p)) p
-            :else (str (io/file outdir p)))]
+            :else (store/child outdir p))]
     (cond-> obj
-      p (assoc :path p :location (loc/path->location p))
+      p (store/object-at p)
       (:secondaryFiles obj) (update :secondaryFiles
                                     #(mapv (partial revmap-file outdir container-outdir) %))
       (:listing obj) (update :listing #(mapv (partial revmap-file outdir container-outdir) %)))))
@@ -756,13 +731,14 @@
   "The output object from a tool-written `cwl.output.json` in `outdir`, with
    File/Directory paths made absolute and their metadata populated."
   [f outdir context]
-  (let [data (json/read-str (slurp f) :key-fn keyword)
+  (let [data (json/read-str (store/read-text f) :key-fn keyword)
         container-outdir (:container-outdir context)]
     (walk-fs-objects
      (fn [o]
-       (let [o (revmap-file outdir container-outdir o)]
-         (if (and (:path o) (.exists (io/file (:path o))))
-           (merge o (dissoc (fs-object (:path o)) :basename) (select-keys o [:basename]))
+       (let [o (revmap-file outdir container-outdir o)
+             ref (store/object-ref o)]
+         (if (and ref (store/supported? ref) (store/exists? ref))
+           (merge o (dissoc (stg/describe ref) :basename) (select-keys o [:basename]))
            o)))
      data)))
 
@@ -785,9 +761,9 @@
          exit (get-in tool [:executionResult :exit])
          context (cond-> context
                    (and context (some? exit)) (assoc-in [:runtime :exitCode] exit))
-         custom (io/file working-dir "cwl.output.json")]
+         custom (store/child working-dir "cwl.output.json")]
      (cond
-       (and context (.isFile custom))
+       (and context (store/file? custom))
        (assoc tool :boundOutputs (read-cwl-output-json custom working-dir context))
 
        outputs
