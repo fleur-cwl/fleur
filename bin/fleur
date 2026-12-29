@@ -31,6 +31,7 @@ Usage: fleur <command> [...]
   rerun [RUN]                   run again, reusing what hasn't changed
   report [RUN]                  write an HTML report of a run
   trace [RUN]                   print a table of a run's tasks (TSV)
+  export [RUN ...]              write runs to a SQLite database (experimental)
   clean [RUN ...]               delete the files of old runs
   inputs <workflow.cwl>         show a workflow's inputs, or make a job file
 
@@ -98,6 +99,21 @@ run's name or id (default: the latest run).
 
   -o, --output FILE   write it to FILE instead
       --raw           plain numbers: times in milliseconds, sizes in bytes
+  -w, --workdir DIR   the work directory (default: $FLEUR_WORKDIR, else ./work)
+EOF
+      ;;
+    export) cat <<'EOF'
+Usage: fleur export [RUN ...] [options]
+
+Write runs to a SQLite database: each run, its tasks, the files they read and
+made, and its results, if a file says what those are. RUN is a run's name or id
+(default: the latest run). Exporting a run again brings it up to date. This is
+experimental: the tables may change.
+
+      --db FILE       the database, made if it isn't there (default: fleur.db)
+      --all           every run in the work directory
+      --tables FILE   which outputs are results to load into tables (default:
+                      WORKFLOW.export.yml beside WORKFLOW.cwl, if it is there)
   -w, --workdir DIR   the work directory (default: $FLEUR_WORKDIR, else ./work)
 EOF
       ;;
@@ -179,7 +195,7 @@ case "$cmd" in
     runner version ;;
   help) if [[ $# -gt 0 ]]; then command_help "$1"; else usage; fi; exit ;;
   run) ;;                            # `--help` may be about a workflow's inputs
-  watch|runs|rerun|report|trace|clean|inputs)
+  watch|runs|rerun|report|trace|export|clean|inputs)
     for a in "$@"; do
       case "$a" in -h|--help) command_help "$cmd"; exit ;; esac
     done ;;
