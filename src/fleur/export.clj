@@ -5,10 +5,11 @@
    The schema, with a comment per column, is `resources/fleur/export.sql`.
 
    This only reads what finished (or going) runs have recorded, and nothing
-   else in Fleur depends on it. A run is replaced each time it is exported, so
-   exporting it again brings it up to date; only its results stay as they were
-   if they can't be read (any more). There are no migrations: a database with
-   another `schema-version` is refused."
+   else in Fleur depends on it. Exporting a run again brings it up to date, but
+   nothing is lost that can't be read any more: what came from the directory of
+   a task that was cleaned since, and the results if their files changed or are
+   gone. There are no migrations: a database with another `schema-version` is
+   refused."
   (:require [clojure.data.json :as json]
             [clojure.java.io :as io]
             [clojure.set :as set]
@@ -224,15 +225,37 @@
     (.setString s 1 run-id)
     (.executeUpdate s)))
 
+(defn- upsert-maps!
+  "Insert `rows`, or update those with the same `key` columns. A column in
+   `kept` keeps the value it has where the new one is null."
+  [c table key rows & [kept]]
+  (when-let [columns (keys (first rows))]
+    (insert-maps! c table rows
+                  (str " ON CONFLICT (" (str/join ", " (map name key)) ") DO UPDATE SET "
+                       (str/join ", " (for [k (remove (set key) columns) :let [col (name k)]]
+                                        (if (contains? kept k)
+                                          (str col " = coalesce(excluded." col ", " col ")")
+                                          (str col " = excluded." col))))))))
+
+(def ^:private from-task-dir
+  "The columns of `task` that are (also) read from the task's directory."
+  #{:command :image :cores :ram_mib :time_limit_sec :wall_sec :cpu_sec :max_rss_kib})
+
 (defn- write-run!
-  "Replace what the database has about a run, but for its results."
+  "Bring what the database has about a run, but for its results, up to date.
+   Rows are updated in place: deleting the run would delete its results too, and
+   the tasks what can't be read again if their directories were cleaned. A
+   run's record only grows, so no row becomes obsolete."
   [c {[run] :run :as rows}]
-  (doseq [table ["run_file" "task"]] (delete-run! c table (:run_id run))) ; task_file goes with task
-  ;; not deleted, as its results would be too
-  (insert-maps! c :run [run]
-                (str " ON CONFLICT (run_id) DO UPDATE SET "
-                     (str/join ", " (for [k (map name (keys run))] (str k " = excluded." k)))))
-  (doseq [table [:run_file :task :task_file]] (insert-maps! c table (get rows table))))
+  (upsert-maps! c :run [:run_id] [run])
+  (delete-run! c "run_file" (:run_id run))
+  (insert-maps! c :run_file (:run_file rows))
+  (upsert-maps! c :task [:run_id :task_no] (:task rows) from-task-dir)
+  (let [cleaned (into #{} (comp (remove :command) (map :task_no)) (:task rows))
+        {gone true there false} (group-by #(contains? cleaned (:task_no %)) (:task_file rows))]
+    (upsert-maps! c :task_file [:run_id :task_no :direction :position] there)
+    ;; `host-files` can't correct these any more, but may have before
+    (insert-maps! c :task_file gone " ON CONFLICT DO NOTHING")))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Results: tables that workflows name

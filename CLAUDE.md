@@ -173,14 +173,15 @@ The codebase is organized into these namespaces:
   default ones, then more of its optional fields; unmeasured values are `-`
   (`peak_vmem`, `rchar`, `wchar` always). Built from the recorded events; a
   cached task's usage comes from its work dir.
-- `fleur.export`: EXPERIMENTAL (developed on the `sql-export` branch): runs as
+- `fleur.export`: EXPERIMENTAL (its tables may change, or it may go): runs as
   a SQLite database (`docs/export.md`; `fleur export [RUN ...] [--all] [--db
   FILE]`). Read-only over the recorded events, `run.edn`, `inputs.json` and
   each task's `.task.edn`; nothing else depends on it, and `fleur.main` loads it
   only for this command. The schema is `resources/fleur/export.sql` (column
   comments included): with every change to it, increase `schema-version`.
-  Databases aren't migrated. A run is replaced, but its results only if they
-  can be read: `<workflow>.export.yml` maps output tables to database tables
+  Databases aren't migrated. Exporting a run again updates its rows, but keeps
+  what can't be read any more: a cleaned task's command, container and usage,
+  and results: `<workflow>.export.yml` maps output tables to database tables
   (`fleur.results`, which knows nothing of databases), and only files that still
   have the recorded checksum are loaded. `build.clj` keeps only
   the Linux and Mac libraries of `sqlite-jdbc`.

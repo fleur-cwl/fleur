@@ -43,8 +43,11 @@
 (def ^:private reserved-columns #{"run_id" "file_position" "row_no"})
 
 (defn- name-problem [what s]
-  (when-not (re-matches #"[A-Za-z][A-Za-z0-9_]*" s)
-    [(str what " " (pr-str s) " needs a name of letters, digits and _")]))
+  (cond
+    (not (re-matches #"[A-Za-z][A-Za-z0-9_]*" s))
+    [(str what " " (pr-str s) " needs a name of letters, digits and _")]
+    (re-find #"(?i)^sqlite_" s)
+    [(str what " " (pr-str s) " needs another name: SQLite keeps those with sqlite_ for itself")]))
 
 (defn- unknown-keys [at m allowed]
   (for [k (map name (keys m)) :when (not (allowed k))]
@@ -112,8 +115,9 @@
   (case type
     "text" s
     "integer" (parse-long (str/trim s))
-    ;; SQLite has no NaN
-    "real" (when-let [d (parse-double (str/trim s))] (when-not (Double/isNaN d) d))))
+    ;; not NaN, which SQLite hasn't, nor what only Java takes for a number: 5d, 0x1p3
+    "real" (when-not (re-find #"(?i)\d[df]\s*$|x" s)
+             (when-let [d (parse-double (str/trim s))] (when-not (Double/isNaN d) d)))))
 
 (defn- file-rows
   "The rows of one file, as [line [value ...]] in the order of the table's

@@ -146,6 +146,30 @@
              (q (str wd "/r.db") "SELECT param, path, name, size, checksum FROM task_file ORDER BY position")))
       (is (= [["busybox" "[\"cat\",\"a\"]"]] (q (str wd "/r.db") "SELECT image, command FROM task"))))))
 
+(deftest cleaned-tasks-test
+  (testing "exporting a run again after its tasks were cleaned loses nothing"
+    (let [wd (temp-dir)
+          db (str wd "/r.db")
+          dir (str wd "/ab/1")
+          rec (record-run! wd "r" {}
+                           [[11 "task-start" {:workdir dir :step "x" :path ["x"] :attempt 1
+                                              :inputs [{:param "f" :class "File" :path "/var/lib/cwl/inputs/0/a.txt"}]}]
+                            [12 "task-outputs" {:workdir dir :outputs [{:param "o" :class "File" :path "/data/o.txt" :size 3}]}]
+                            [12 "task-done" {:workdir dir :exit 0 :success? true}]
+                            [13 "run-summary" {:status "succeeded"}]])
+          rows #(vector (q db "SELECT * FROM run") (q db "SELECT * FROM task") (q db "SELECT * FROM task_file ORDER BY direction"))]
+      (io/make-parents (io/file dir "x"))
+      (hist/write-edn! (io/file dir ".task.edn")
+                       {:argv ["cat" "a"] :resources {:cores 2 :ram 512} :inputs {:f {:class "File" :path "/data/a.txt" :size 5}}
+                        :container {:image "busybox" :path-map {"/data/a.txt" "/var/lib/cwl/inputs/0/a.txt"}}})
+      (export/export! wd [rec] db)
+      (let [before (rows)]
+        (is (= [["[\"cat\",\"a\"]" "busybox" 2.0 512.0]] (q db "SELECT command, image, cores, ram_mib FROM task")))
+        (is (= [["/data/a.txt" 5] ["/data/o.txt" 3]] (q db "SELECT path, size FROM task_file ORDER BY direction")))
+        (io/delete-file (io/file dir ".task.edn"))
+        (export/export! wd [rec] db)
+        (is (= before (rows)))))))
+
 (deftest other-databases-test
   (let [wd (temp-dir)
         rec (record-run! wd "r" {} [])
@@ -220,6 +244,7 @@
                "tables: {a: {output: x, key: sampel, columns: {sample: text}}}" "\"sampel\" is not one of its columns (did you mean sample?)"
                "tables: {a: {output: x, columns: {b: text, B: text}}}" "two columns called b"
                "tables: {a: {output: x, columns: {run_id: text}}}" "a.run_id: Fleur has a column"
+               "tables: {SQLite_a: {output: x, columns: {b: text}}}" "\"SQLite_a\" needs another name"
                "tables: {'a; b': {output: x, columns: {'c\"d': text}}}" "table \"a; b\" needs a name of letters"}]
         (is (str/includes? (str (problem* text)) expected) text)))))
 
@@ -307,6 +332,7 @@
             {(str header "a\t1\t5.5\t1\n") "line 2, length: \"5.5\" is not an integer"
              (str header "a\t1\t1\tn/a\n") "line 2, gc: \"n/a\" is not a number"
              (str header "a\t1\t1\tNaN\n") "\"NaN\" is not a number"
+             (str header "a\t1\t1\t5d\n") "\"5d\" is not a number"
              (str header "a\t1\t1\n") "line 2 has 3 cells, the header 4"
              (str header "a\t1\t1\t1\nb\t1\t1\t1\na\t1\t1\t1\n") "s.tsv line 4: a is on"
              (str header "NA\t1\t1\t1\n") "the key of typing (sample) is empty"

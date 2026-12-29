@@ -22,7 +22,8 @@ Exporting a run again updates what was there about it, so nothing is
 duplicated. Runs that failed or are still going can be exported too.
 
 Export runs before you [clean](resume.md#free-up-space) them: the command and
-container of a task are read from its directory.
+container of a task are read from its directory. What is in the database by then
+stays there if you export the run again.
 
 ## Add the results
 
@@ -157,6 +158,8 @@ know:
   written, so use fixed versions. If the workflow is in git, `workflow_commit`
   is its commit, and `workflow_modified` is 1 if its files differed from that.
   Runs of Fleur 0.4.1 and older don't have these.
+- A run that was stopped is `stopped`. If it was killed so suddenly that it
+  couldn't tidy up (`kill -9`, a power failure), it stays `running`.
 - A task reused by `--resume` is `cached`, and has no times of its own. It has
   the same `workdir` as the task it reuses.
 - Files that Fleur made have a checksum. A run's inputs don't, unless you ran it
