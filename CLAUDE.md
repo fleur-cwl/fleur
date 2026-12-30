@@ -15,7 +15,9 @@ The codebase is organized into these namespaces:
   JavaScript expressions (`$(...)`/`${...}`). Parameter references use a
   pure-Clojure walker; JavaScript is evaluated with Mozilla Rhino (language
   version 1.7 — its ES6 mode mis-handles e.g. `Array.apply`) and only when
-  `InlineJavascriptRequirement` is in effect. String interpolation is a port
+  `InlineJavascriptRequirement` is in effect. Scripts must never reach Java
+  (`initSafeStandardObjects`, a `ClassShutter`, and only strings, numbers,
+  booleans, arrays and objects in scope). String interpolation is a port
   of cwl-utils `scanner`/`interpolate`: surrounding whitespace is trimmed
   (except for InitialWorkDir entries), `\$(`/`\${`/`\\` escapes apply (in
   v1.0/v1.1 documents a backslash is dropped before any character, so `\$x` is
