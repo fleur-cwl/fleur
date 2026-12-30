@@ -121,7 +121,8 @@ The codebase is organized into these namespaces:
   current run's sink (`*sink*`, bound by `fleur.engine/with-run`, conveyed by
   the engine's virtual threads and the SLURM executor's threads): stamped
   `{:seq :t :event :data}`, folded into the run's state atom by the pure
-  `apply-event`, and appended to `.fleur/runs/<id>/events.jsonl`, all under
+  `apply-event` (in `fleur.run-state`, a `.cljc` file that must stay free of
+  JVM code: fleur-web compiles it to ClojureScript), and appended to `.fleur/runs/<id>/events.jsonl`, all under
   one lock. The state (run, counts, workflows/steps by path with scatter
   progress, tasks by work dir with status/exit/job id/queue state, images,
   warnings) uses only event timestamps, so `replay` of the file rebuilds the
