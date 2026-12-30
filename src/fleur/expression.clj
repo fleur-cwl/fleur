@@ -18,7 +18,7 @@
    otherwise each result is coerced to a string and concatenated. `\\$(` and
    `\\${` are literal escapes."
   (:require [clojure.string :as str])
-  (:import [org.mozilla.javascript Context Scriptable ScriptableObject
+  (:import [org.mozilla.javascript ClassShutter Context Scriptable ScriptableObject
             NativeArray Undefined]))
 
 ;;; ---------------------------------------------------------------------------
@@ -125,7 +125,10 @@
     ;; JS numbers are IEEE doubles; integer-valued doubles print without a
     ;; decimal point, and js->clj re-integerizes on the way out.
     (number? v)     (double v)
-    :else           v))                 ; String, Boolean, or nil (JS null)
+    (or (nil? v) (string? v) (boolean? v)) v
+    ;; anything else (a Date from a YAML timestamp) as text: scripts must never
+    ;; hold a Java object, whose methods would lead to the rest of the JVM
+    :else           (str v)))
 
 (defn- js->clj
   "Convert a Rhino result back into Clojure data."
@@ -149,6 +152,10 @@
                                             (js->clj (ScriptableObject/getProperty o (str id)))])))
     :else                        v))
 
+(def ^:private no-java-classes
+  "Hides every Java class from scripts."
+  (reify ClassShutter (visibleToScripts [_ _class-name] false)))
+
 (defn eval-js
   "Evaluate a CWL JavaScript expression `body` against `context`. When
    `function-body?` (the `${...}` form) the body is wrapped and invoked;
@@ -156,7 +163,11 @@
    object literal like `$({'a': 1})` is not mistaken for a block. Strings under
    the context key `:fleur/expression-lib` (InlineJavascriptRequirement's
    `expressionLib`) are evaluated first in the same scope. Qualified-keyword
-   context keys are not exposed to JavaScript."
+   context keys are not exposed to JavaScript.
+
+   Expressions come from CWL documents and job files, so they get JavaScript
+   only: Rhino's bridge to Java (`java`, `Packages`, `getClass`, ...) would let
+   them run commands on the host, outside any container."
   [context body function-body?]
   (let [ctx (Context/enter)]
     (try
@@ -164,7 +175,8 @@
       ;; 1.7, not ES6: Rhino 1.7.15 in 1.8+/ES6 mode breaks e.g.
       ;; `Array.apply(null, {length: n}).map(...)` ("Cannot find default value")
       (.setLanguageVersion ctx Context/VERSION_1_7)
-      (let [scope (.initStandardObjects ctx)]
+      (.setClassShutter ctx no-java-classes)
+      (let [scope (.initSafeStandardObjects ctx)]
         (doseq [[k v] context
                 :when (not (qualified-keyword? k))]
           (ScriptableObject/putProperty scope (name k) (clj->js ctx scope v)))

@@ -186,3 +186,23 @@
     (is (= {:o [0 1 2]}
            (expr/evaluate "${return {'o': Array.apply(null, {length: inputs.i}).map(Number.call, Number)};}"
                           {:inputs {:i 3}} {:js? true})))))
+
+(deftest js-cannot-reach-java-test
+  (let [js (fn [src] (expr/evaluate src {:inputs {:s "x" :n 1 :l ["x"] :o {:a "x"}
+                                                  ;; what a YAML timestamp is parsed to
+                                                  :d (java.util.Date. 0)}}
+                                    {:js? true}))]
+    (testing "the bridge to Java is not defined"
+      (doseq [g ["java" "javax" "org" "com" "Packages" "JavaAdapter" "JavaImporter" "getClass"]]
+        (is (= "undefined" (js (str "$(typeof " g ")"))) g)))
+    (testing "input values and errors don't lead to Java objects"
+      (doseq [v ["inputs.s" "inputs.n" "inputs.l" "inputs.o" "inputs.d"]]
+        (is (= "undefined" (js (str "$(typeof " v ".getClass)"))) v))
+      (is (= ["undefined" "undefined"]
+             (js "${ try { null.x } catch (e) { return [typeof e.javaException, typeof e.rhinoException] } }"))))
+    (testing "nor does expressionLib"
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (expr/evaluate "$(1)" {:fleur/expression-lib ["java.lang.System.getProperty('user.name')"]}
+                                  {:js? true}))))
+    (testing "a date still reads as text"
+      (is (= (str (java.util.Date. 0)) (js "$(inputs.d + '')"))))))
